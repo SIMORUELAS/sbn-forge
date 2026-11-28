@@ -50,6 +50,14 @@ function handleDatabaseError(
       });
   }
 
+  if (error?.code === '23503') {
+    return reply.code(409).send({
+      error: 'CONFLICT',
+      code: 'FOREIGN_KEY_VIOLATION',
+      message: 'La operación no es compatible con los registros relacionados.'
+    });
+  }
+
   throw error;
 }
 
@@ -142,16 +150,16 @@ async function remove(
   request,
   reply
 ) {
-  await service.remove(
-    {{#if primaryKeyInfo.isComposite}}request.params{{else}}request.params.id{{/if}},
-    requestContext(
-      request
-    )
-  );
+  try {
+    await service.remove(
+      {{#if primaryKeyInfo.isComposite}}request.params{{else}}request.params.id{{/if}},
+      requestContext(request)
+    );
 
-  return reply
-    .code(204)
-    .send();
+    return reply.code(204).send();
+  } catch (error) {
+    return handleDatabaseError(error, reply);
+  }
 }
 
 module.exports = {
