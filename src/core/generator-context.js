@@ -299,7 +299,23 @@ function createGeneratorContext(
 
     foreignKeys,
 
-    ...(reviewOnly === true ? { reviewOnly: true, compositeRelations, executable: false } : {}),
+    ...(reviewOnly === true ? {
+      reviewOnly: true, compositeRelations, executable: false,
+      referentialContract: {
+        version: 1, mode: 'review-only',
+        groups: compositeRelations.map(group => ({
+          ...group,
+          sourceSchema: definition.schema, sourceTable: definition.table,
+          tenantPaired: group.columns.some(pair =>
+            pair.fromColumn === 'organization_id' && pair.toColumn === 'organization_id'),
+          mandatorySource: group.columns.every(pair =>
+            columnMap[pair.fromColumn].nullable === false &&
+            definition.columns.find(column => column.name === pair.fromColumn).nullable === false),
+          certified: false
+        })),
+        generationAuthorized: false
+      }
+    } : {}),
 
     capabilities,
 
