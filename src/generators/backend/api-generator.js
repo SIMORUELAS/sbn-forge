@@ -826,6 +826,10 @@ function validateContext(context) {
     throw new Error('ApiGenerator: contexto no ejecutable.');
   }
 
+  if (context.referentialContract !== undefined) {
+    throw new Error('ApiGenerator: contrato referencial aún no admitido para generación ejecutable.');
+  }
+
   if (context.compositeRelations !== undefined &&
       (!Array.isArray(context.compositeRelations) || context.compositeRelations.length > 0)) {
     throw new Error('ApiGenerator: relaciones compuestas aún no admitidas para generación ejecutable.');
