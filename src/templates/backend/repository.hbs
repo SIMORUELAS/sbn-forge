@@ -57,6 +57,11 @@ function configure(database, options = {}) {
   }
 
   const requestedColumn = options.tenantColumn || null;
+  {{#if security.requireOrganizationScope}}
+  if (requestedColumn !== 'organization_id') {
+    throw new Error('TENANT_ORGANIZATION_SCOPE_REQUIRED');
+  }
+  {{/if}}
   if (requestedColumn && !SORTABLE_COLUMNS.includes(requestedColumn)) {
     throw new Error('TENANT_COLUMN_NOT_FOUND');
   }
