@@ -822,6 +822,12 @@ function validateContext(context) {
 
   getModuleName(context);
 
+  if (context.security?.requireOrganizationScope === true &&
+      (context.security.requireJwt !== true || !Array.isArray(context.columns) ||
+       !context.columns.some(column => column.name === 'organization_id' && column.nullable === false))) {
+    throw new Error('ApiGenerator: aislamiento obligatorio requiere JWT y organization_id no nullable.');
+  }
+
   if (context.reviewOnly === true || context.executable === false) {
     throw new Error('ApiGenerator: contexto no ejecutable.');
   }
