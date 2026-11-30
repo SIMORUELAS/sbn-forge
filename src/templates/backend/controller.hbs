@@ -41,12 +41,7 @@ function handleDatabaseError(
           'UNIQUE_VIOLATION',
 
         message:
-          error.detail ||
-          'Ya existe un registro con esos datos.',
-
-        constraint:
-          error.constraint ||
-          null
+          'Ya existe un registro con esos datos.'
       });
   }
 
