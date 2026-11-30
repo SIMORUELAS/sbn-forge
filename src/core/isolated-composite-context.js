@@ -9,7 +9,7 @@ function prepareIsolatedCompositeContext(definition) {
     throw new Error('Identificador PostgreSQL no admitido');
   }
   const groups = review.referentialContract.groups;
-  if (!groups.length || groups.some(group => !group.tenantPaired || !group.mandatorySource ||
+  if (groups.some(group => !group.tenantPaired || !group.mandatorySource ||
       group.targetSchema !== definition.schema)) {
     throw new Error('Contrato compuesto empresarial incompatible');
   }
