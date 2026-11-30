@@ -61,3 +61,30 @@ test('rejects cycles before creating an output directory', async () => {
     expect(await fs.readdir(parent)).toEqual([]);
   } finally { await fs.rm(parent, { recursive: true, force: true }); }
 });
+
+test('generates mandatory organization guards for every scoped resource', async () => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-multi-scope-'));
+  try {
+    const input = sample();
+    for (const table of input.tables) { table.columns.push(col('organization_id')); }
+    const result = await generateMultiIsolated(input, { tempRoot: parent, requireOrganizationScope: true });
+    for (const table of input.tables) {
+      for (const suffix of ['.repository.js', '.routes.js']) {
+        const artifact = result.artifacts.find(item => item.table === table.name && item.path.endsWith(suffix));
+        const source = await fs.readFile(path.join(result.directory, artifact.path), 'utf8');
+        expect(source).toContain('TENANT_ORGANIZATION_SCOPE_REQUIRED');
+      }
+    }
+    expect(result.installationAuthorized).toBe(false);
+  } finally { await fs.rm(parent, { recursive: true, force: true }); }
+});
+test.each(['missing', 'nullable'])('mandatory organization scope rejects %s tenant column and cleans output', async mode => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-multi-scope-'));
+  try {
+    const input = sample();
+    input.tables[0].columns.push(col('organization_id'));
+    if (mode === 'nullable') { input.tables[1].columns.push({ ...col('organization_id'), nullable: true }); }
+    await expect(generateMultiIsolated(input, { tempRoot: parent, requireOrganizationScope: true })).rejects.toThrow();
+    expect(await fs.readdir(parent)).toEqual([]);
+  } finally { await fs.rm(parent, { recursive: true, force: true }); }
+});
