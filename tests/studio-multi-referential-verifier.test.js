@@ -173,10 +173,10 @@ test.each(['catalog mismatch', 'reader failure', 'disabled parent', 'nullable te
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-package-test-'));
     try {
       const { input, reader, rows } = enabledFixture();
-      if (failure === 'catalog mismatch') rows.pop();
-      if (failure === 'reader failure') reader.readForeignKeys.mockRejectedValue(new Error('offline'));
-      if (failure === 'disabled parent') input.tables[0].settings.resourceEnabled = false;
-      if (failure === 'nullable tenant') input.tables[0].columns[1].nullable = true;
+      if (failure === 'catalog mismatch') { rows.pop(); }
+      if (failure === 'reader failure') { reader.readForeignKeys.mockRejectedValue(new Error('offline')); }
+      if (failure === 'disabled parent') { input.tables[0].settings.resourceEnabled = false; }
+      if (failure === 'nullable tenant') { input.tables[0].columns[1].nullable = true; }
       await expect(generateMultiCompositeIsolated(input, reader, { tempRoot: root })).rejects.toThrow();
       expect(await fs.readdir(root)).toEqual([]);
     } finally {
