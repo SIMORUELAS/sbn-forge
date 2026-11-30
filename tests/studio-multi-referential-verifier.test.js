@@ -139,3 +139,47 @@ test.each(['mismatch', 'connection failure'])('isolated review leaves no files o
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+
+const { generateMultiCompositeIsolated } = require('../studio/multi-composite-isolated-generation');
+
+test('composes parent and dependent APIs with shared referential evidence', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-package-test-'));
+  try {
+    const { input, reader } = enabledFixture();
+    const result = await generateMultiCompositeIsolated(input, reader, { tempRoot: root });
+    expect(result.orderedTables).toEqual(['products', 'items']);
+    expect(result.artifacts).toHaveLength(14);
+    expect(result).toMatchObject({ certified: false, databaseModified: false,
+      installationAuthorized: false, publicationAuthorized: false });
+    const evidence = JSON.parse(await fs.readFile(path.join(result.directory, 'referential-review.json'), 'utf8'));
+    expect(evidence.manifestHash).toBe(result.manifestHash);
+    for (const table of result.orderedTables) {
+      const files = result.artifacts.filter(file => file.table === table);
+      expect(files).toHaveLength(7);
+      const entry = files.find(file => file.path.endsWith('sbn-forge.manifest.json'));
+      const manifest = JSON.parse(await fs.readFile(path.join(result.directory, entry.path), 'utf8'));
+      expect(manifest.security).toMatchObject({ requireJwt: true, requireOrganizationScope: true });
+      expect(manifest.isolatedComposite).toBe(true);
+      expect(manifest.definition.compositeRelations).toHaveLength(table === 'items' ? 1 : 0);
+    }
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each(['catalog mismatch', 'reader failure', 'disabled parent', 'nullable tenant'])(
+  'composite package rejects %s without leaving files', async failure => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-package-test-'));
+    try {
+      const { input, reader, rows } = enabledFixture();
+      if (failure === 'catalog mismatch') rows.pop();
+      if (failure === 'reader failure') reader.readForeignKeys.mockRejectedValue(new Error('offline'));
+      if (failure === 'disabled parent') input.tables[0].settings.resourceEnabled = false;
+      if (failure === 'nullable tenant') input.tables[0].columns[1].nullable = true;
+      await expect(generateMultiCompositeIsolated(input, reader, { tempRoot: root })).rejects.toThrow();
+      expect(await fs.readdir(root)).toEqual([]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
