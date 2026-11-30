@@ -58,3 +58,42 @@ test('propagates catalog query failures instead of granting authority', async ()
   reader.readForeignKeys.mockRejectedValue(new Error('connection lost'));
   await expect(verifyMultiReferentialEvidence(input, reader)).rejects.toThrow('connection lost');
 });
+
+const { createMultiReferentialManifest } = require('../studio/multi-referential-manifest');
+function enabledFixture() {
+  const f = fixture();
+  for (const table of f.input.tables) {
+    table.settings = { resourceEnabled: true, formEnabled: false, permissions: ['read'] };
+  }
+  return f;
+}
+test('manifest binds complete composite review without execution authority', async () => {
+  const { input, reader } = enabledFixture();
+  const manifest = await createMultiReferentialManifest(input, reader);
+  expect(manifest).toMatchObject({ compositeReviewComplete: true, certified: false,
+    executable: false, generationAuthorized: false, installationAuthorized: false,
+    publicationAuthorized: false });
+  for (const key of ['definitionHash', 'evidenceHash', 'manifestHash']) {
+    expect(manifest[key]).toMatch(/^[a-f0-9]{64}$/);
+  }
+  expect(await createMultiReferentialManifest(input, reader)).toEqual(manifest);
+  const { manifestHash, ...payload } = manifest;
+  expect(require('node:crypto').createHash('sha256').update(JSON.stringify(payload)).digest('hex'))
+    .toBe(manifestHash);
+});
+test('catalog mismatch changes evidence and manifest hashes but not definition hash', async () => {
+  const { input, reader, rows } = enabledFixture();
+  const before = await createMultiReferentialManifest(input, reader);
+  rows.pop();
+  const after = await createMultiReferentialManifest(input, reader);
+  expect(after.compositeReviewComplete).toBe(false);
+  expect(after.definitionHash).toBe(before.definitionHash);
+  expect(after.evidenceHash).not.toBe(before.evidenceHash);
+  expect(after.manifestHash).not.toBe(before.manifestHash);
+  expect(after.generationAuthorized).toBe(false);
+});
+test('manifest rejects catalog read failure', async () => {
+  const { input, reader } = enabledFixture();
+  reader.readForeignKeys.mockRejectedValue(new Error('catalog unavailable'));
+  await expect(createMultiReferentialManifest(input, reader)).rejects.toThrow('catalog unavailable');
+});
