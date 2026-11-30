@@ -1,6 +1,9 @@
 'use strict';
 
 const path = require('path');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const { prepareIsolatedCompositeContext } = require('../../core/isolated-composite-context');
 
 const {
   TemplateEngine
@@ -67,7 +70,28 @@ const GENERIC_FILES = [
   } = {}
 ) {
   validateContext(context);
+  return renderApi(context, { output, force, dryRun, writeMode, logger });
+}
 
+async function generateIsolatedCompositeApi(definition, { tempRoot = os.tmpdir() } = {}) {
+  const context = prepareIsolatedCompositeContext(definition);
+  const { reviewOnly, executable, referentialContract, compositeRelations, ...base } = context;
+  validateContext(base);
+  const directory = await fs.mkdtemp(path.join(tempRoot, 'forge-composite-api-'));
+  try {
+    const result = await renderApi({ ...base, compositeRelations, referentialContract,
+      isolatedComposite: true, executable, reviewOnly }, {
+      output: directory, force: false, dryRun: false, writeMode: 'create', logger: { info() {} }
+    });
+    return { ...result, directory, certified: false, installationAuthorized: false,
+      publicationAuthorized: false, databaseModified: false };
+  } catch (error) {
+    await fs.rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function renderApi(context, { output, force, dryRun, writeMode, logger }) {
   const normalizedContext =
     normalizeTemplateContext(context);
 
@@ -550,7 +574,11 @@ function buildManifest(
         })
       ),
 
+    ...(context.isolatedComposite === true ? { isolatedComposite: true, certified: false,
+      installationAuthorized: false, publicationAuthorized: false } : {}),
+
     definition: {
+      ...(context.isolatedComposite === true ? { compositeRelations: context.compositeRelations } : {}),
       primaryKey:
         context.primaryKey || null,
 
@@ -853,5 +881,6 @@ function validateContext(context) {
 }
 
 module.exports = {
-  generateApi
+  generateApi,
+  generateIsolatedCompositeApi
 };
