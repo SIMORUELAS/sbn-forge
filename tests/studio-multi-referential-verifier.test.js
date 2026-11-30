@@ -97,3 +97,39 @@ test('manifest rejects catalog read failure', async () => {
   reader.readForeignKeys.mockRejectedValue(new Error('catalog unavailable'));
   await expect(createMultiReferentialManifest(input, reader)).rejects.toThrow('catalog unavailable');
 });
+
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { generateMultiReferentialIsolatedReview } = require('../studio/multi-referential-isolated-review');
+
+test('isolated review writes only the diagnostic manifest', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-review-test-'));
+  try {
+    const { input, reader } = enabledFixture();
+    const result = await generateMultiReferentialIsolatedReview(input, reader, { tempRoot: root });
+    expect(result).toMatchObject({ executable: false, certified: false, databaseModified: false,
+      generationAuthorized: false, installationAuthorized: false, publicationAuthorized: false });
+    expect(await fs.readdir(result.directory)).toEqual(['referential-review.json']);
+    const bytes = await fs.readFile(path.join(result.directory, 'referential-review.json'));
+    expect(result.artifacts).toEqual([{ path: 'referential-review.json', bytes: bytes.length }]);
+    const manifest = JSON.parse(bytes.toString('utf8'));
+    expect(manifest).toEqual(await createMultiReferentialManifest(input, reader));
+    expect(result.manifestHash).toBe(manifest.manifestHash);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each(['mismatch', 'connection failure'])('isolated review leaves no files on %s', async failure => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-review-test-'));
+  try {
+    const { input, reader, rows } = enabledFixture();
+    if (failure === 'mismatch') { rows.pop(); }
+    else { reader.readForeignKeys.mockRejectedValue(new Error('catalog unavailable')); }
+    await expect(generateMultiReferentialIsolatedReview(input, reader, { tempRoot: root })).rejects.toThrow();
+    expect(await fs.readdir(root)).toEqual([]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
