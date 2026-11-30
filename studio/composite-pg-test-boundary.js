@@ -28,6 +28,10 @@ async function assertCompositeTestSession(client) {
            session_user AS session_role,
            NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR
                 r.rolreplication OR r.rolbypassrls) AS restricted_role,
+           NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m
+                       WHERE m.member = r.oid) AS no_role_memberships,
+           NOT EXISTS (SELECT 1 FROM pg_catalog.pg_database d
+                       WHERE d.datname = current_database() AND d.datdba = r.oid) AS not_database_owner,
            EXISTS (
              SELECT 1 FROM public.sbn_forge_composite_test_authorization
              WHERE database_name = current_database()
@@ -38,7 +42,8 @@ async function assertCompositeTestSession(client) {
   const row = result.rows?.[0];
   if (result.rows?.length !== 1 || row.database_name !== DATABASE ||
       row.role_name !== ROLE || row.session_role !== ROLE ||
-      row.restricted_role !== true || row.authorized !== true) {
+      row.restricted_role !== true || row.no_role_memberships !== true ||
+      row.not_database_owner !== true || row.authorized !== true) {
     throw new Error('COMPOSITE_TEST_SESSION_DENIED');
   }
   return Object.freeze({ database: DATABASE, role: ROLE,
