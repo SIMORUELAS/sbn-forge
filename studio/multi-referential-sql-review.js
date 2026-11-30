@@ -11,6 +11,10 @@ function identifier(value) {
 
 async function createMultiReferentialSqlReview(input, reader) {
   const manifest = await createMultiReferentialManifest(input, reader);
+  return renderReferentialSqlReview(manifest);
+}
+
+function renderReferentialSqlReview(manifest) {
   if (!manifest.compositeReviewComplete) {
     throw new Error('Revisión referencial compuesta incompleta');
   }
@@ -29,4 +33,4 @@ async function createMultiReferentialSqlReview(input, reader) {
     certified: false, databaseModified: false, generationAuthorized: false,
     installationAuthorized: false, publicationAuthorized: false };
 }
-module.exports = { createMultiReferentialSqlReview };
+module.exports = { createMultiReferentialSqlReview, renderReferentialSqlReview };
