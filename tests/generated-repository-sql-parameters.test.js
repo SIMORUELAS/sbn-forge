@@ -112,3 +112,47 @@ describe('generated PostgreSQL parameter bindings', () => {
     expect(Array.from(captured.params)).toEqual([agentId, 3]);
   });
 });
+
+function scopedRepository() {
+  const rendered = Handlebars.compile(template)({
+    schema: 'product_hub', table: 'items',
+    primaryKeyInfo: { columns: [{ name: 'id', generated: false }] },
+    columns: ['id', 'organization_id', 'product_id'].map(name => ({ name })),
+    writableColumns: ['organization_id', 'product_id'].map(name => ({ name })),
+    columnMap: {}, capabilities: {}, security: { requireOrganizationScope: true }
+  });
+  const module = { exports: {} };
+  vm.runInNewContext(rendered, { module, exports: module.exports });
+  return module.exports;
+}
+test.each([{}, { tenantColumn: 'product_id' }])('mandatory scope rejects unsafe configuration %j', options => {
+  const repo = scopedRepository();
+  const query = jest.fn();
+  expect(() => repo.configure({ query }, options)).toThrow('TENANT_ORGANIZATION_SCOPE_REQUIRED');
+  expect(query).not.toHaveBeenCalled();
+});
+test('mandatory scope rejects all CRUD without organization before querying', async () => {
+  const repo = scopedRepository();
+  const query = jest.fn();
+  repo.configure({ query }, { tenantColumn: 'organization_id' });
+  for (const invoke of [
+    () => repo.list(), () => repo.getById('id'), () => repo.create({ product_id: 'p' }),
+    () => repo.update('id', { product_id: 'p' }), () => repo.remove('id')
+  ]) {
+    await expect(invoke()).rejects.toMatchObject({ code: 'TENANT_SCOPE_REQUIRED', statusCode: 403 });
+  }
+  expect(query).not.toHaveBeenCalled();
+});
+test('mandatory scope binds authenticated organization on insert and prevents reassignment', async () => {
+  const repo = scopedRepository();
+  const query = jest.fn(async () => ({ rows: [{}], rowCount: 1 }));
+  repo.configure({ query }, { tenantColumn: 'organization_id' });
+  const context = { organizationId: 'trusted-org' };
+  await repo.create({ organization_id: 'foreign-org', product_id: 'p' }, context);
+  expect(Array.from(query.mock.calls[0][1])).toEqual(['trusted-org', 'p']);
+  await repo.update('id', { organization_id: 'foreign-org', product_id: 'p2' }, context);
+  const [sql, values] = query.mock.calls[1];
+  expect(sql).toMatch(/SET product_id = \$1/);
+  expect(sql).toMatch(/AND organization_id = \$3/);
+  expect(Array.from(values)).toEqual(['p2', 'id', 'trusted-org']);
+});
