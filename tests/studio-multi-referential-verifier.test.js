@@ -143,10 +143,22 @@ test.each(['mismatch', 'connection failure'])('isolated review leaves no files o
 
 const { generateMultiCompositeIsolated } = require('../studio/multi-composite-isolated-generation');
 
+function compositePackageFixture() {
+  const f = enabledFixture();
+  for (const table of f.input.tables) {
+    for (const column of table.columns) {
+      Object.assign(column, { defaultValue: null, maxLength: null, precision: null,
+        scale: null, identity: false, identityGeneration: null });
+    }
+  }
+  return f;
+}
+
+
 test('composes parent and dependent APIs with shared referential evidence', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-package-test-'));
   try {
-    const { input, reader } = enabledFixture();
+    const { input, reader } = compositePackageFixture();
     const result = await generateMultiCompositeIsolated(input, reader, { tempRoot: root });
     expect(result.orderedTables).toEqual(['products', 'items']);
     expect(result.artifacts).toHaveLength(14);
@@ -172,12 +184,16 @@ test.each(['catalog mismatch', 'reader failure', 'disabled parent', 'nullable te
   'composite package rejects %s without leaving files', async failure => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-package-test-'));
     try {
-      const { input, reader, rows } = enabledFixture();
+      const { input, reader, rows } = compositePackageFixture();
       if (failure === 'catalog mismatch') { rows.pop(); }
       if (failure === 'reader failure') { reader.readForeignKeys.mockRejectedValue(new Error('offline')); }
       if (failure === 'disabled parent') { input.tables[0].settings.resourceEnabled = false; }
       if (failure === 'nullable tenant') { input.tables[0].columns[1].nullable = true; }
-      await expect(generateMultiCompositeIsolated(input, reader, { tempRoot: root })).rejects.toThrow();
+      const expected = failure === 'reader failure' ? 'offline' :
+        failure === 'catalog mismatch' ? 'Revisión referencial compuesta incompleta' :
+          failure === 'disabled parent' ? 'Composición referencial aislada incompatible' :
+            'organization_id UUID obligatorio y asignable requerido';
+      await expect(generateMultiCompositeIsolated(input, reader, { tempRoot: root })).rejects.toThrow(expected);
       expect(await fs.readdir(root)).toEqual([]);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
