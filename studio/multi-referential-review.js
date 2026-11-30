@@ -27,7 +27,8 @@ async function createMultiReferentialReview(input, reader) {
       relation.name === group.name && relation.targetTable === group.toTable &&
       relation.targetSchema === definition.source.schema &&
       JSON.stringify(relation.columns) === JSON.stringify(group.columns) &&
-      relation.verification?.status === 'catalog-match'));
+      relation.verification?.status === 'catalog-match')) &&
+    verification.results.every(result => result.status === 'catalog-match');
   const evidenceHash = crypto.createHash('sha256').update(JSON.stringify({
     definitionHash, resources, verification
   })).digest('hex');
