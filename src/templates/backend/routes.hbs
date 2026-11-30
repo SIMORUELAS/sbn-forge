@@ -30,6 +30,11 @@ async function {{names.variablePlural}}Routes(
    * Esto permite usar otro adaptador sin
    * modificar el módulo generado.
    */
+  {{#if isolatedComposite}}
+  if (options.isolatedCompositeTestOnly !== true || !options.database || options.portalSecurityBridge) {
+    throw new Error('ISOLATED_COMPOSITE_TEST_ONLY');
+  }
+  {{/if}}
   const databaseDecorator =
     options.databaseDecorator ||
     'pg';
