@@ -31,7 +31,8 @@ async function generateMultiIsolated(input, options = {}) {
         column.foreignKey = { schema: definition.schema, table: group.toTable, column: pair.toColumn };
       }
       const context = createGeneratorContext(definition, { generatedAt: '1970-01-01T00:00:00.000Z' });
-      context.security = { requireJwt: true };
+      context.security = { requireJwt: true,
+        ...(options.requireOrganizationScope === true ? { requireOrganizationScope: true } : {}) };
       const generated = await generateApi(context, { output: root, force: false, writeMode: 'create' });
       const expected = plan.inventory.artifacts.filter(item => item.table === table)
         .map(item => 'modules/' + item.path);
