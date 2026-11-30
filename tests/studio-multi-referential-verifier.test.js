@@ -103,16 +103,22 @@ const os = require('node:os');
 const path = require('node:path');
 const { generateMultiReferentialIsolatedReview } = require('../studio/multi-referential-isolated-review');
 
-test('isolated review writes only the diagnostic manifest', async () => {
+test('isolated review writes only the diagnostic manifest and SQL reference', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forge-review-test-'));
   try {
     const { input, reader } = enabledFixture();
     const result = await generateMultiReferentialIsolatedReview(input, reader, { tempRoot: root });
     expect(result).toMatchObject({ executable: false, certified: false, databaseModified: false,
       generationAuthorized: false, installationAuthorized: false, publicationAuthorized: false });
-    expect(await fs.readdir(result.directory)).toEqual(['referential-review.json']);
+    expect(await fs.readdir(result.directory)).toEqual(['referential-review.json', 'referential-sql-review.json']);
     const bytes = await fs.readFile(path.join(result.directory, 'referential-review.json'));
-    expect(result.artifacts).toEqual([{ path: 'referential-review.json', bytes: bytes.length }]);
+    const sqlBytes = await fs.readFile(path.join(result.directory, 'referential-sql-review.json'));
+    expect(result.artifacts).toEqual([{ path: 'referential-review.json', bytes: bytes.length },
+      { path: 'referential-sql-review.json', bytes: sqlBytes.length }]);
+    const sqlReview = JSON.parse(sqlBytes.toString('utf8'));
+    expect(sqlReview).toMatchObject({ manifestHash: result.manifestHash, executable: false, certified: false });
+    expect(sqlReview.references[0].sqlReference).toBe('FOREIGN KEY ("organization_id", "product_id") REFERENCES "product_hub"."products" ("organization_id", "id")');
+    expect(reader.readForeignKeys).toHaveBeenCalledTimes(1);
     const manifest = JSON.parse(bytes.toString('utf8'));
     expect(manifest).toEqual(await createMultiReferentialManifest(input, reader));
     expect(result.manifestHash).toBe(manifest.manifestHash);
