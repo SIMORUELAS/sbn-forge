@@ -1,4 +1,8 @@
 'use strict';
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { generateMultiCompositeIsolated } = require('./multi-composite-isolated-generation');
 const { Client } = require('pg');
 const { readCompositeFixtureDefinition } = require('./composite-pg-fixture-definition');
 const { assertCompositeCatalogCoverage } = require('./composite-pg-catalog-coverage');
@@ -34,10 +38,28 @@ async function rehearseCompositePgFixture(options = {}) {
       if (!manifest.compositeReviewComplete) {
         throw new Error('COMPOSITE_FIXTURE_CATALOG_MISMATCH');
       }
+      const generated = await generateMultiCompositeIsolated(definition, reader);
+      let artifacts;
+      try {
+        if (generated.manifestHash !== manifest.manifestHash ||
+            generated.artifacts.length !== 14 ||
+            JSON.stringify(generated.orderedTables) !== JSON.stringify(['products', 'items'])) {
+          throw new Error('COMPOSITE_FIXTURE_GENERATION_MISMATCH');
+        }
+        artifacts = [];
+        for (const artifact of generated.artifacts) {
+          const bytes = await fs.readFile(path.join(generated.directory, artifact.path));
+          if (bytes.length !== artifact.bytes) throw new Error('COMPOSITE_FIXTURE_ARTIFACT_MISMATCH');
+          artifacts.push({ ...artifact, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
+        }
+      } finally {
+        await fs.rm(generated.directory, { recursive: true, force: true });
+      }
       return { kind: 'studio.composite.pg.fixture-rehearsal', planHash: plan.planHash,
         tables: ['products', 'items'], columnCounts: definition.tables.map(table => table.columns.length),
         foreignKeyColumnCount: definition.foreignKeyGroups[0].columns.length,
-        definitionHash: manifest.definitionHash, manifestHash: manifest.manifestHash, rollbackRequired: true,
+        definitionHash: manifest.definitionHash, manifestHash: manifest.manifestHash,
+        artifacts, temporaryArtifactsRemoved: true, rollbackRequired: true,
         certified: false, installationAuthorized: false, publicationAuthorized: false };
     } finally {
       await client.query('ROLLBACK');
