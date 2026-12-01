@@ -54,13 +54,13 @@ test('preflight is read-only and closes dedicated connection', async () => {
   expect(client.end).toHaveBeenCalledTimes(1);
 });
 test.each(['target', 'connection', 'privileges', 'session', 'schema'])('fails closed at %s', async gate => {
-  if (gate === 'target') requireCompositeTestTarget.mockImplementation(() => { throw new Error('denied'); });
-  if (gate === 'connection') client.connect.mockRejectedValueOnce(new Error('denied'));
-  if (gate === 'privileges') assertCompositeTestPrivileges.mockRejectedValueOnce(new Error('denied'));
-  if (gate === 'session') assertCompositeTestSession.mockRejectedValueOnce(new Error('denied'));
-  if (gate === 'schema') client.query.mockResolvedValue({ rows: [{ empty_schema: false }] });
+  if (gate === 'target') { requireCompositeTestTarget.mockImplementation(() => { throw new Error('denied'); }); }
+  if (gate === 'connection') { client.connect.mockRejectedValueOnce(new Error('denied')); }
+  if (gate === 'privileges') { assertCompositeTestPrivileges.mockRejectedValueOnce(new Error('denied')); }
+  if (gate === 'session') { assertCompositeTestSession.mockRejectedValueOnce(new Error('denied')); }
+  if (gate === 'schema') { client.query.mockResolvedValue({ rows: [{ empty_schema: false }] }); }
   await expect(preflightCompositePg({})).rejects.toThrow();
-  if (gate === 'target') expect(Client).not.toHaveBeenCalled();
-  else expect(client.end).toHaveBeenCalledTimes(1);
+  if (gate === 'target') { expect(Client).not.toHaveBeenCalled(); }
+  else { expect(client.end).toHaveBeenCalledTimes(1); }
   expect(client.query.mock.calls.some(([sql]) => /CREATE TABLE|COMMIT/.test(sql))).toBe(false);
 });
