@@ -2,9 +2,10 @@
 jest.mock('fastify', () => jest.fn());
 jest.mock('@fastify/jwt', () => jest.fn());
 jest.mock('node:fs/promises', () => ({ readFile: jest.fn() }));
-jest.mock('/forge-test/products.routes.js', () => jest.fn(), { virtual: true });
-jest.mock('/forge-test/items.routes.js', () => jest.fn(), { virtual: true });
 const path = require('node:path');
+const directory = path.resolve('forge-test');
+jest.doMock(path.join(directory, 'products.routes.js'), () => jest.fn(), { virtual: true });
+jest.doMock(path.join(directory, 'items.routes.js'), () => jest.fn(), { virtual: true });
 const fastify = require('fastify');
 const fs = require('node:fs/promises');
 const { exerciseCompositeHttp } = require('../studio/composite-pg-http-rehearsal');
@@ -18,7 +19,7 @@ beforeEach(() => {
   org = undefined;
   otherOrg = undefined;
   conflictStatus = 409;
-  generated = { directory: path.resolve('/forge-test'), artifacts: ['products', 'items'].map(table => ({
+  generated = { directory, artifacts: ['products', 'items'].map(table => ({
     table, path: table + '.routes.js'
   })) };
   fs.readFile.mockImplementation(async filename => "const base = '/" + path.basename(filename).split('.')[0] + "'");
