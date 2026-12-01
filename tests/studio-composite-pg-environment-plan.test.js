@@ -12,7 +12,8 @@ describe('composite PostgreSQL environment preparation', () => {
   const options = { physicalIdentifier: '123', liveIdentifier: '123', connection: {} };
   const session = { database: 'sbn_forge_composite_test', role: 'sbn_forge_composite_runner',
     sessionVerified: true, privilegesVerified: true, emptySchemaVerified: true,
-    readOnly: true, databaseModified: false };
+    readOnly: true, databaseModified: false,
+    sessionIdentifierHash: crypto.createHash('sha256').update('123').digest('hex') };
 
   beforeEach(() => {
     preflightCompositePg.mockReset();
@@ -64,6 +65,11 @@ describe('composite PostgreSQL environment preparation', () => {
     await expect(reviewCompositeProvisioning(options)).rejects.toThrow('COMPOSITE_PROVISIONING_PREFLIGHT_INVALID');
   });
 
+  test('rejects mismatched runner identity', async () => {
+    preflightCompositePg.mockResolvedValue({ ...session, sessionIdentifierHash: 'wrong' });
+    await expect(reviewCompositeProvisioning(options)).rejects.toThrow('COMPOSITE_PROVISIONING_PREFLIGHT_INVALID');
+  });
+
   test('propagates preflight failure', async () => {
     preflightCompositePg.mockRejectedValue(new Error('denied'));
     await expect(reviewCompositeProvisioning(options)).rejects.toThrow('denied');
@@ -74,6 +80,8 @@ describe('composite PostgreSQL environment preparation', () => {
     const { evidenceHash, ...payload } = report;
     expect(evidenceHash).toBe(crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex'));
     expect(report.privilegesVerified).toBe(true);
+    expect(report.runnerSessionIdentifierMatched).toBe(true);
+    expect(preflightCompositePg).toHaveBeenCalledWith({ expectedIdentifier: '123' });
     expect(report.independentInstanceIdentityVerified).toBe(false);
     expect(report.fixtureExecutionAuthorized).toBe(false);
     expect(report.certified).toBe(false);
