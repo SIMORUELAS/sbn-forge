@@ -8,11 +8,11 @@ const { preflightCompositePg } = require('./composite-pg-preflight');
 async function reviewCompositeProvisioning({ physicalIdentifier, liveIdentifier, connection } = {}) {
   const plan = createCompositeAdministrativeResourcePlan();
   const identity = correlateCompositeClusterIdentifiers({ physicalIdentifier, liveIdentifier });
-  const session = await preflightCompositePg(connection);
+  const session = await preflightCompositePg({ ...connection, expectedIdentifier: physicalIdentifier });
   if (session.database !== plan.target.database || session.role !== plan.target.role ||
       session.sessionVerified !== true || session.privilegesVerified !== true ||
       session.emptySchemaVerified !== true || session.readOnly !== true ||
-      session.databaseModified !== false) {
+      session.databaseModified !== false || session.sessionIdentifierHash !== identity.identifierHash) {
     throw new Error('COMPOSITE_PROVISIONING_PREFLIGHT_INVALID');
   }
   const report = {
@@ -21,6 +21,7 @@ async function reviewCompositeProvisioning({ physicalIdentifier, liveIdentifier,
     provisioningPlanHash: plan.provisioningPlanHash,
     suppliedIdentifierHash: identity.identifierHash,
     suppliedIdentifiersMatched: true,
+    runnerSessionIdentifierMatched: true,
     target: plan.target,
     sessionVerified: true,
     privilegesVerified: true,
