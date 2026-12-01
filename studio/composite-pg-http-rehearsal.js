@@ -15,6 +15,7 @@ async function exerciseCompositeHttp(client, generated) {
     return client.query(sql, values);
   } };
   const bases = {};
+  const otherOrg = crypto.randomUUID();
   try {
     await app.register(require('@fastify/jwt'), { secret: crypto.randomBytes(32).toString('hex') });
     for (const table of ['products', 'items']) {
@@ -61,12 +62,40 @@ async function exerciseCompositeHttp(client, generated) {
       const persisted = await client.query('SELECT name, organization_id FROM product_hub.' + table + ' WHERE id = $1', [ids[table]]);
       assert.deepEqual(persisted.rows, [{ name: 'updated', organization_id: org }]);
     }
+    const otherHeaders = { authorization: 'Bearer ' + app.jwt.sign({
+      id: crypto.randomUUID(), organization_id: otherOrg }) };
+    let tenantRejected = 0;
+    for (const table of ['products', 'items']) {
+      const base = bases[table];
+      const list = await app.inject({ method: 'GET', url: base, headers: otherHeaders });
+      assert.equal(list.statusCode, 200);
+      assert.deepEqual(list.json().data, []);
+      tenantRejected++;
+      for (const method of ['GET', 'PATCH', 'DELETE']) {
+        const response = await app.inject({ method, url: base + '/' + ids[table],
+          headers: otherHeaders, ...(method === 'PATCH' ? { payload: { name: 'forbidden' } } : {}) });
+        assert.equal(response.statusCode, 404);
+        tenantRejected++;
+      }
+      const unchanged = await client.query('SELECT name, organization_id FROM product_hub.' + table + ' WHERE id = $1', [ids[table]]);
+      assert.deepEqual(unchanged.rows, [{ name: 'updated', organization_id: org }]);
+    }
+    await client.query('SAVEPOINT composite_fk_conflict');
+    try {
+      const response = await app.inject({ method: 'POST', url: bases.items, headers: otherHeaders,
+        payload: { id: crypto.randomUUID(), organization_id: otherOrg, product_id: ids.products, name: 'forbidden' } });
+      assert.equal(response.statusCode, 409);
+      assert.equal(response.json().code, 'FOREIGN_KEY_VIOLATION');
+    } finally {
+      await client.query('ROLLBACK TO SAVEPOINT composite_fk_conflict');
+      await client.query('RELEASE SAVEPOINT composite_fk_conflict');
+    }
     for (const table of ['items', 'products']) {
       await request('DELETE', bases[table] + '/' + ids[table], 204);
       const remaining = await client.query('SELECT id FROM product_hub.' + table + ' WHERE id = $1', [ids[table]]);
       assert.equal(remaining.rows.length, 0);
     }
-    return { crudPassed, missingJwtRejected: 2, unauthorizedRejected: 2,
+    return { crudPassed, tenantRejected, foreignKeyConflicts: 1, missingJwtRejected: 2, unauthorizedRejected: 2,
       deniedQueries: 0, repositoryQueries: queries, certified: false };
   } finally {
     await app.close();
