@@ -84,7 +84,7 @@ test.each([readCompositeFixtureDefinition, assertCompositeCatalogCoverage, creat
   expect(sqlCalls().slice(-3)).toEqual(['ROLLBACK', readOnly, 'ROLLBACK']);
   expect(assertEmptyCompositeSchema).toHaveBeenCalledTimes(2);
   expect(client.end).toHaveBeenCalledTimes(1);
-  if (gate === exerciseCompositeHttp) await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' });
+  if (gate === exerciseCompositeHttp) { await expect(fs.stat(directory)).rejects.toMatchObject({ code: 'ENOENT' }); }
 });
 test('rejects inconsistent generation evidence and removes files', async () => {
   generated.manifestHash = 'wrong';
@@ -104,7 +104,7 @@ test('rejects residual schema after rollback', async () => {
 });
 test('fails closed if rollback fails', async () => {
   client.query.mockImplementation(async sql => {
-    if (sql === 'ROLLBACK') throw new Error('connection lost');
+    if (sql === 'ROLLBACK') { throw new Error('connection lost'); }
     return { rows: [{ acquired: true }] };
   });
   await expect(rehearseCompositePgFixture(options)).rejects.toThrow('COMPOSITE_FIXTURE_ROLLBACK_FAILED');
