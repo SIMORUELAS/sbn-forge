@@ -89,8 +89,12 @@ async function rehearseCompositePgFixture(options = {}) {
       await client.query('ROLLBACK');
     }
     if (executionError) throw executionError;
-    return { ...evidence, rollbackConfirmed: true, emptySchemaAfterRollback: true,
+    const report = { ...evidence, version: 1,
+      target: { database: config.database, role: config.user, schema: 'product_hub',
+        dedicatedInstanceAttested: true, independentInstanceIdentityVerified: false },
+      rollbackConfirmed: true, emptySchemaAfterRollback: true,
       cooperativeExclusiveLock: true };
+    return { ...report, evidenceHash: crypto.createHash('sha256').update(JSON.stringify(report)).digest('hex') };
   } finally {
     await client.end();
   }
