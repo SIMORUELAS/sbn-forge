@@ -14,7 +14,10 @@ async function assertCompositeCatalogCoverage(client, reader, definition) {
       SELECT con.conname AS constraint_name,
         con.convalidated AND NOT con.condeferrable AND NOT con.condeferred
           AND idx.indisvalid AND idx.indisready AND idx.indislive AND idx.indisunique
-          AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgconstraint = con.oid)
+          AND current_setting('session_replication_role') = 'origin'
+          AND (SELECT count(*) FROM pg_catalog.pg_trigger t
+               WHERE t.tgconstraint = con.oid AND t.tgisinternal) = 4
+          AND c.relkind = 'r'
           AND NOT EXISTS (
             SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgconstraint = con.oid
               AND t.tgenabled NOT IN ('O','A')
