@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { generateMultiCompositeIsolated } = require('./multi-composite-isolated-generation');
+const { exerciseCompositeHttp } = require('./composite-pg-http-rehearsal');
 const { Client } = require('pg');
 const { readCompositeFixtureDefinition } = require('./composite-pg-fixture-definition');
 const { assertCompositeCatalogCoverage } = require('./composite-pg-catalog-coverage');
@@ -40,6 +41,7 @@ async function rehearseCompositePgFixture(options = {}) {
       }
       const generated = await generateMultiCompositeIsolated(definition, reader);
       let artifacts;
+      let httpEvidence;
       try {
         if (generated.manifestHash !== manifest.manifestHash ||
             generated.artifacts.length !== 14 ||
@@ -52,6 +54,7 @@ async function rehearseCompositePgFixture(options = {}) {
           if (bytes.length !== artifact.bytes) throw new Error('COMPOSITE_FIXTURE_ARTIFACT_MISMATCH');
           artifacts.push({ ...artifact, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
         }
+        httpEvidence = await exerciseCompositeHttp(client, generated);
       } finally {
         await fs.rm(generated.directory, { recursive: true, force: true });
       }
@@ -59,7 +62,7 @@ async function rehearseCompositePgFixture(options = {}) {
         tables: ['products', 'items'], columnCounts: definition.tables.map(table => table.columns.length),
         foreignKeyColumnCount: definition.foreignKeyGroups[0].columns.length,
         definitionHash: manifest.definitionHash, manifestHash: manifest.manifestHash,
-        artifacts, temporaryArtifactsRemoved: true, rollbackRequired: true,
+        artifacts, httpEvidence, temporaryArtifactsRemoved: true, rollbackRequired: true,
         certified: false, installationAuthorized: false, publicationAuthorized: false };
     } finally {
       await client.query('ROLLBACK');
