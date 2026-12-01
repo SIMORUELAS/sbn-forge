@@ -3,6 +3,8 @@ const { Client } = require('pg');
 const { requireCompositeTestTarget, assertCompositeTestSession } = require('./composite-pg-test-boundary');
 const { assertCompositeTestPrivileges } = require('./composite-pg-test-privileges');
 
+const { inspectCompositeInstanceIdentity } = require('./composite-pg-instance-identity');
+
 async function assertEmptyCompositeSchema(client) {
   const result = await client.query(`
     SELECT EXISTS (
@@ -36,8 +38,10 @@ async function preflightCompositePg(options) {
     await assertCompositeTestPrivileges(client);
     const session = await assertCompositeTestSession(client);
     await assertEmptyCompositeSchema(client);
+    const identity = options.expectedIdentifier === undefined ? null :
+      await inspectCompositeInstanceIdentity(client, options.expectedIdentifier);
     await client.query('ROLLBACK');
-    return { ...session, privilegesVerified: true, emptySchemaVerified: true,
+    return { ...session, ...(identity ? { sessionIdentifierHash: identity.identifierHash } : {}), privilegesVerified: true, emptySchemaVerified: true,
       readOnly: true, databaseModified: false, certified: false,
       fixtureExecutionAuthorized: false };
   } finally {
