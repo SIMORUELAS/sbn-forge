@@ -15,6 +15,7 @@ const searchPath = 'SET LOCAL search_path = pg_catalog';
 let client;
 beforeEach(() => {
   jest.resetAllMocks();
+  require('../studio/multi-definition-store').validateMultiDefinition.mockImplementation(value => value);
   client = { query: jest.fn().mockResolvedValue({ rows: [] }) };
   createMultiReferentialManifest.mockResolvedValue({ compositeReviewComplete: true });
 });
