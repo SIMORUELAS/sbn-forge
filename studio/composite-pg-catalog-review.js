@@ -1,4 +1,5 @@
 'use strict';
+const { assertCompositeCatalogCoverage } = require('./composite-pg-catalog-coverage');
 const PostgresReader = require('../src/inspectors/postgresql/postgres-reader');
 const { assertCompositeTestSession } = require('./composite-pg-test-boundary');
 const { assertCompositeTestPrivileges } = require('./composite-pg-test-privileges');
@@ -17,6 +18,7 @@ async function reviewCompositePgCatalog(client, input) {
     await assertCompositeTestSession(client);
     await assertCompositeTestPrivileges(client);
     const reader = new PostgresReader(client);
+    await assertCompositeCatalogCoverage(client, reader, definition);
     const manifest = await createMultiReferentialManifest(definition, reader);
     if (!manifest.compositeReviewComplete) {
       throw new Error('COMPOSITE_CATALOG_REVIEW_INCOMPLETE');
