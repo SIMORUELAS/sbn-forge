@@ -31,12 +31,15 @@ async function rehearseCompositePgFixture(options = {}) {
     }
     // Session lock remains held through rollback and subsequent cleanup verification.
     let evidence;
+    let executionError;
+    let fixtureStarted = false;
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE');
     try {
       await client.query("SET LOCAL lock_timeout = '5s'");
       await assertCompositeTestPrivileges(client);
       await assertCompositeTestSession(client);
       await assertEmptyCompositeSchema(client);
+      fixtureStarted = true;
       for (const sql of plan.fixtureSql) await client.query(sql);
       const reader = new PostgresReader(client);
       const definition = await readCompositeFixtureDefinition(reader);
@@ -70,9 +73,13 @@ async function rehearseCompositePgFixture(options = {}) {
         definitionHash: manifest.definitionHash, manifestHash: manifest.manifestHash,
         artifacts, httpEvidence, temporaryArtifactsRemoved: true, rollbackRequired: true,
         certified: false, installationAuthorized: false, publicationAuthorized: false };
+    } catch (error) {
+      executionError = error;
     } finally {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); }
+      catch (error) { throw new Error('COMPOSITE_FIXTURE_ROLLBACK_FAILED', { cause: error }); }
     }
+    if (executionError && !fixtureStarted) throw executionError;
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try {
       await assertCompositeTestPrivileges(client);
@@ -81,6 +88,7 @@ async function rehearseCompositePgFixture(options = {}) {
     } finally {
       await client.query('ROLLBACK');
     }
+    if (executionError) throw executionError;
     return { ...evidence, rollbackConfirmed: true, emptySchemaAfterRollback: true,
       cooperativeExclusiveLock: true };
   } finally {
