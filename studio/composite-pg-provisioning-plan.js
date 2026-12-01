@@ -11,15 +11,16 @@ function createCompositePgProvisioningPlan() {
       'Require explicit administrator approval before provisioning',
       'Reject existing database or role; never reuse or drop existing resources',
       'Provision runner without administrative attributes or role memberships',
-      'Revoke PUBLIC database CONNECT and TEMP and external schema CREATE privileges in the test database',
+      'Revoke PUBLIC database CONNECT, CREATE and TEMP and external schema CREATE privileges in the test database',
       'Keep authorization marker owned by an independent administrator',
-      'Grant runner SELECT only on authorization marker',
+      'Grant runner CONNECT on the dedicated database',
+      'Grant runner USAGE on public and SELECT only on authorization marker',
       'Grant runner USAGE and CREATE on product_hub only',
       'Verify effective privileges before executing any fixture DDL'
     ],
     marker: { schema: 'public', table: 'sbn_forge_composite_test_authorization',
       databaseName: 'sbn_forge_composite_test', purpose: 'composite-api-integration',
-      independentlyAuthorized: true },
+      independentAuthorizationRequired: true },
     fixtureSql: [
       'CREATE TABLE product_hub.products (id uuid PRIMARY KEY, organization_id uuid NOT NULL, name text NOT NULL, CONSTRAINT products_org_id_unique UNIQUE (organization_id, id))',
       'CREATE TABLE product_hub.items (id uuid PRIMARY KEY, organization_id uuid NOT NULL, product_id uuid NOT NULL, name text NOT NULL, CONSTRAINT items_product_fk FOREIGN KEY (organization_id, product_id) REFERENCES product_hub.products (organization_id, id) ON UPDATE RESTRICT ON DELETE RESTRICT NOT DEFERRABLE)'
