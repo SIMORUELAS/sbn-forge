@@ -3,7 +3,8 @@ const { assertCompositeTestPrivileges } = require('../studio/composite-pg-test-p
 const { assertCompositeCatalogCoverage } = require('../studio/composite-pg-catalog-coverage');
 
 const privileges = { no_database_create: true, no_external_schema_create: true,
-  test_schema_ready: true, marker_read_only: true, no_external_table_write: true };
+  test_schema_ready: true, marker_read_only: true, no_external_table_write: true,
+  no_temporary_objects: true, no_external_sequence_write: true, no_custom_privileged_functions: true };
 test('accepts complete effective privilege evidence', async () => {
   const client = { query: jest.fn().mockResolvedValue({ rows: [privileges] }) };
   expect(await assertCompositeTestPrivileges(client)).toMatchObject({
@@ -43,9 +44,9 @@ test('rejects undeclared parent foreign key before enforcement query', async () 
     .rejects.toThrow('COMPOSITE_CATALOG_FOREIGN_KEY_COVERAGE_MISMATCH');
   expect(client.query).not.toHaveBeenCalled();
 });
-test.each([[], [{ constraint_name: 'items_product_fk', enforced: false }],
-  [{ constraint_name: 'items_product_fk', enforced: null }],
-  [{ constraint_name: 'other_fk', enforced: true }]])('rejects incomplete enforcement evidence %#', async (...rows) => {
+test.each([[[]], [[{ constraint_name: 'items_product_fk', enforced: false }]],
+  [[{ constraint_name: 'items_product_fk', enforced: null }]],
+  [[{ constraint_name: 'other_fk', enforced: true }]]])('rejects incomplete enforcement evidence %#', async rows => {
   const { reader, client } = fixture();
   client.query.mockReset().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows });
   await expect(assertCompositeCatalogCoverage(client, reader, definition))
