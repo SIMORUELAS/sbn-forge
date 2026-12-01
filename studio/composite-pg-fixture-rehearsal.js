@@ -25,6 +25,12 @@ async function rehearseCompositePgFixture(options = {}) {
     application_name: 'sbn-forge-composite-fixture' });
   try {
     await client.connect();
+    const lock = await client.query('SELECT pg_catalog.pg_try_advisory_lock($1, $2) AS acquired', [731904, 20261130]);
+    if (lock.rows?.length !== 1 || lock.rows[0].acquired !== true) {
+      throw new Error('COMPOSITE_FIXTURE_ALREADY_RUNNING');
+    }
+    // Session lock remains held through rollback and subsequent cleanup verification.
+    let evidence;
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE');
     try {
       await client.query("SET LOCAL lock_timeout = '5s'");
@@ -58,7 +64,7 @@ async function rehearseCompositePgFixture(options = {}) {
       } finally {
         await fs.rm(generated.directory, { recursive: true, force: true });
       }
-      return { kind: 'studio.composite.pg.fixture-rehearsal', planHash: plan.planHash,
+      evidence = { kind: 'studio.composite.pg.fixture-rehearsal', planHash: plan.planHash,
         tables: ['products', 'items'], columnCounts: definition.tables.map(table => table.columns.length),
         foreignKeyColumnCount: definition.foreignKeyGroups[0].columns.length,
         definitionHash: manifest.definitionHash, manifestHash: manifest.manifestHash,
@@ -67,6 +73,16 @@ async function rehearseCompositePgFixture(options = {}) {
     } finally {
       await client.query('ROLLBACK');
     }
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try {
+      await assertCompositeTestPrivileges(client);
+      await assertCompositeTestSession(client);
+      await assertEmptyCompositeSchema(client);
+    } finally {
+      await client.query('ROLLBACK');
+    }
+    return { ...evidence, rollbackConfirmed: true, emptySchemaAfterRollback: true,
+      cooperativeExclusiveLock: true };
   } finally {
     await client.end();
   }
