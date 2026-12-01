@@ -40,7 +40,7 @@ async function rehearseCompositePgFixture(options = {}) {
       await assertCompositeTestSession(client);
       await assertEmptyCompositeSchema(client);
       fixtureStarted = true;
-      for (const sql of plan.fixtureSql) await client.query(sql);
+      for (const sql of plan.fixtureSql) { await client.query(sql); }
       const reader = new PostgresReader(client);
       const definition = await readCompositeFixtureDefinition(reader);
       await assertCompositeCatalogCoverage(client, reader, definition);
@@ -60,7 +60,7 @@ async function rehearseCompositePgFixture(options = {}) {
         artifacts = [];
         for (const artifact of generated.artifacts) {
           const bytes = await fs.readFile(path.join(generated.directory, artifact.path));
-          if (bytes.length !== artifact.bytes) throw new Error('COMPOSITE_FIXTURE_ARTIFACT_MISMATCH');
+          if (bytes.length !== artifact.bytes) { throw new Error('COMPOSITE_FIXTURE_ARTIFACT_MISMATCH'); }
           artifacts.push({ ...artifact, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
         }
         httpEvidence = await exerciseCompositeHttp(client, generated);
@@ -79,7 +79,7 @@ async function rehearseCompositePgFixture(options = {}) {
       try { await client.query('ROLLBACK'); }
       catch (error) { throw new Error('COMPOSITE_FIXTURE_ROLLBACK_FAILED', { cause: error }); }
     }
-    if (executionError && !fixtureStarted) throw executionError;
+    if (executionError && !fixtureStarted) { throw executionError; }
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try {
       await assertCompositeTestPrivileges(client);
@@ -88,7 +88,7 @@ async function rehearseCompositePgFixture(options = {}) {
     } finally {
       await client.query('ROLLBACK');
     }
-    if (executionError) throw executionError;
+    if (executionError) { throw executionError; }
     const report = { ...evidence, version: 1,
       target: { database: config.database, role: config.user, schema: 'product_hub',
         dedicatedInstanceAttested: true, independentInstanceIdentityVerified: false },
