@@ -1,5 +1,8 @@
 'use strict';
 const { Client } = require('pg');
+const { readCompositeFixtureDefinition } = require('./composite-pg-fixture-definition');
+const { assertCompositeCatalogCoverage } = require('./composite-pg-catalog-coverage');
+const { createMultiReferentialManifest } = require('./multi-referential-manifest');
 const PostgresReader = require('../src/inspectors/postgresql/postgres-reader');
 const { requireCompositeTestTarget, assertCompositeTestSession } = require('./composite-pg-test-boundary');
 const { assertCompositeTestPrivileges } = require('./composite-pg-test-privileges');
@@ -25,15 +28,16 @@ async function rehearseCompositePgFixture(options = {}) {
       await assertEmptyCompositeSchema(client);
       for (const sql of plan.fixtureSql) await client.query(sql);
       const reader = new PostgresReader(client);
-      const products = await reader.readColumns('product_hub', 'products');
-      const items = await reader.readColumns('product_hub', 'items');
-      const relations = await reader.readForeignKeys('product_hub', 'items');
-      if (products.length !== 3 || items.length !== 4 || relations.length !== 2) {
+      const definition = await readCompositeFixtureDefinition(reader);
+      await assertCompositeCatalogCoverage(client, reader, definition);
+      const manifest = await createMultiReferentialManifest(definition, reader);
+      if (!manifest.compositeReviewComplete) {
         throw new Error('COMPOSITE_FIXTURE_CATALOG_MISMATCH');
       }
       return { kind: 'studio.composite.pg.fixture-rehearsal', planHash: plan.planHash,
-        tables: ['products', 'items'], columnCounts: [products.length, items.length],
-        foreignKeyColumnCount: relations.length, rollbackRequired: true,
+        tables: ['products', 'items'], columnCounts: definition.tables.map(table => table.columns.length),
+        foreignKeyColumnCount: definition.foreignKeyGroups[0].columns.length,
+        definitionHash: manifest.definitionHash, manifestHash: manifest.manifestHash, rollbackRequired: true,
         certified: false, installationAuthorized: false, publicationAuthorized: false };
     } finally {
       await client.query('ROLLBACK');
