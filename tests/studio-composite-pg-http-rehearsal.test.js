@@ -31,25 +31,25 @@ beforeEach(() => {
     return { rows: [] };
   }) };
   app = { register: jest.fn(async (_plugin, config) => {
-    if (config.database) options = config;
+    if (config.database) { options = config; }
   }), ready: jest.fn(), close: jest.fn(), jwt: { sign: jest.fn(payload => {
-    if (!org) org = payload.organization_id;
-    else otherOrg = payload.organization_id;
+    if (!org) { org = payload.organization_id; }
+    else { otherOrg = payload.organization_id; }
     return payload.organization_id;
   }) }, inject: jest.fn(async request => {
-    if (!request.headers) return response(401);
-    if (!await options.authorizeOperation()) return response(403);
+    if (!request.headers) { return response(401); }
+    if (!await options.authorizeOperation()) { return response(403); }
     const tenant = request.headers.authorization.slice(7);
     const [, table, id] = request.url.split('/');
     const row = records.get(id);
     if (request.method === 'POST') {
-      if (tenant === otherOrg) return response(conflictStatus, { code: 'FOREIGN_KEY_VIOLATION' });
+      if (tenant === otherOrg) { return response(conflictStatus, { code: 'FOREIGN_KEY_VIOLATION' }); }
       records.set(request.payload.id, { ...request.payload, table });
       return response(201, request.payload);
     }
-    if (!id) return response(200, { data: [...records.values()].filter(r => r.table === table && r.organization_id === tenant) });
-    if (!row || row.organization_id !== tenant) return response(404);
-    if (request.method === 'PATCH') Object.assign(row, request.payload);
+    if (!id) { return response(200, { data: [...records.values()].filter(r => r.table === table && r.organization_id === tenant) }); }
+    if (!row || row.organization_id !== tenant) { return response(404); }
+    if (request.method === 'PATCH') { Object.assign(row, request.payload); }
     if (request.method === 'DELETE') { records.delete(id); return response(204); }
     return response(200, row);
   }) };
