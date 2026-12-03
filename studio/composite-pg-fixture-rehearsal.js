@@ -14,6 +14,8 @@ const { assertCompositeTestPrivileges } = require('./composite-pg-test-privilege
 const { assertEmptyCompositeSchema } = require('./composite-pg-preflight');
 const { createCompositePgProvisioningPlan } = require('./composite-pg-provisioning-plan');
 
+const { assertCompositeFixtureExecutionAuthorized } = require('./composite-pg-execution-gate');
+
 async function rehearseCompositePgFixture(options = {}) {
   const config = requireCompositeTestTarget(options);
   const plan = createCompositePgProvisioningPlan();
@@ -21,6 +23,7 @@ async function rehearseCompositePgFixture(options = {}) {
       options.dedicatedInstanceConfirmed !== true || config.host !== '127.0.0.1') {
     throw new Error('COMPOSITE_FIXTURE_APPROVAL_REQUIRED');
   }
+  assertCompositeFixtureExecutionAuthorized();
   const client = new Client({ ...config, options: '-c search_path=pg_catalog',
     application_name: 'sbn-forge-composite-fixture' });
   try {
