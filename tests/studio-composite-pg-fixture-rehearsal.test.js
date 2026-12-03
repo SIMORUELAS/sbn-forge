@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+jest.mock('../studio/composite-pg-execution-gate', () => ({ assertCompositeFixtureExecutionAuthorized: jest.fn() }));
 jest.mock('pg', () => ({ Client: jest.fn() }));
 jest.mock('../studio/composite-pg-test-boundary', () => ({
   requireCompositeTestTarget: jest.fn(), assertCompositeTestSession: jest.fn()
@@ -15,6 +16,7 @@ jest.mock('../studio/multi-referential-manifest', () => ({ createMultiReferentia
 jest.mock('../studio/multi-composite-isolated-generation', () => ({ generateMultiCompositeIsolated: jest.fn() }));
 jest.mock('../studio/composite-pg-http-rehearsal', () => ({ exerciseCompositeHttp: jest.fn() }));
 const { Client } = require('pg');
+const { assertCompositeFixtureExecutionAuthorized } = require('../studio/composite-pg-execution-gate');
 const { requireCompositeTestTarget, assertCompositeTestSession } = require('../studio/composite-pg-test-boundary');
 const { assertCompositeTestPrivileges } = require('../studio/composite-pg-test-privileges');
 const { assertEmptyCompositeSchema } = require('../studio/composite-pg-preflight');
@@ -65,6 +67,20 @@ test.each([{ fixtureApproval: '0' }, { approvedPlanHash: 'wrong' }, { dedicatedI
   await expect(rehearseCompositePgFixture({ ...options, ...patch })).rejects.toThrow('COMPOSITE_FIXTURE_APPROVAL_REQUIRED');
   expect(Client).not.toHaveBeenCalled();
 });
+test('blocks connection when independent authorization is unavailable', async () => {
+  assertCompositeFixtureExecutionAuthorized.mockImplementationOnce(() => {
+    throw new Error('COMPOSITE_FIXTURE_INDEPENDENT_AUTHORIZATION_REQUIRED');
+  });
+  await expect(rehearseCompositePgFixture(options)).rejects.toThrow('COMPOSITE_FIXTURE_INDEPENDENT_AUTHORIZATION_REQUIRED');
+  expect(Client).not.toHaveBeenCalled();
+});
+
+test('real gate rejects even caller-supplied approval', () => {
+  const gate = jest.requireActual('../studio/composite-pg-execution-gate');
+  expect(() => gate.assertCompositeFixtureExecutionAuthorized(options))
+    .toThrow('COMPOSITE_FIXTURE_INDEPENDENT_AUTHORIZATION_REQUIRED');
+});
+
 test('rejects competing lock before transaction', async () => {
   client.query.mockResolvedValueOnce({ rows: [{ acquired: false }] });
   await expect(rehearseCompositePgFixture(options)).rejects.toThrow('COMPOSITE_FIXTURE_ALREADY_RUNNING');
