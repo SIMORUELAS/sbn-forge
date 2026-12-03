@@ -8,6 +8,34 @@ const crypto = require('node:crypto');
 const BINARIES = Object.freeze(['postgres.exe', 'initdb.exe', 'pg_ctl.exe',
   'pg_controldata.exe', 'psql.exe', 'pg_isready.exe']);
 
+function validateWindowsDirectory(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z]:\\/.test(value)) {
+    throw new Error('COMPOSITE_LOCAL_PATH_INVALID');
+  }
+  const parts = value.slice(3).split('\\');
+  if (parts.some(part => !part || /[<>:"/|?*\x00-\x1f]/.test(part) ||
+      /[. ]$/.test(part) || /^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(part))) {
+    throw new Error('COMPOSITE_LOCAL_PATH_INVALID');
+  }
+  return value;
+}
+
+async function inspectCanonicalDirectory(value) {
+  const canonical = await fs.realpath(value);
+  if (canonical.toLowerCase() !== value.toLowerCase()) {
+    throw new Error('COMPOSITE_LOCAL_PATH_ALIAS');
+  }
+  let current = value;
+  while (current !== path.dirname(current)) {
+    const stat = await fs.lstat(current);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      throw new Error('COMPOSITE_LOCAL_PATH_ALIAS');
+    }
+    current = path.dirname(current);
+  }
+  return canonical;
+}
+
 async function reviewCompositeLocalEnvironment({ binDirectory, dataDirectory, port } = {}) {
   if (process.platform !== 'win32' || typeof binDirectory !== 'string' ||
       typeof dataDirectory !== 'string' || !/^[A-Za-z]:[\\/]/.test(binDirectory) ||
@@ -15,8 +43,10 @@ async function reviewCompositeLocalEnvironment({ binDirectory, dataDirectory, po
       !Number.isInteger(port) || port < 1024 || port > 65535 || port === 5432) {
     throw new Error('COMPOSITE_LOCAL_ENVIRONMENT_INVALID');
   }
-  const bin = await fs.realpath(binDirectory);
-  const parent = await fs.realpath(path.dirname(dataDirectory));
+  validateWindowsDirectory(binDirectory);
+  validateWindowsDirectory(dataDirectory);
+  const bin = await inspectCanonicalDirectory(binDirectory);
+  const parent = await inspectCanonicalDirectory(path.dirname(dataDirectory));
   const target = path.join(parent, path.basename(dataDirectory));
   if (target.toLowerCase() === bin.toLowerCase() ||
       target.toLowerCase().startsWith(bin.toLowerCase() + path.sep) ||
@@ -55,7 +85,8 @@ async function reviewCompositeLocalEnvironment({ binDirectory, dataDirectory, po
     });
   });
   const report = {
-    kind: 'studio.composite.pg.local-environment-review', version: 1,
+    kind: 'studio.composite.pg.local-environment-review', version: 2,
+    binDirectory: bin, dataDirectory: target,
     binaries, port, bindAddress: '127.0.0.1',
     dataDirectoryAbsentAtInspection: true,
     portAvailableAtInspection: true,
@@ -72,4 +103,4 @@ async function reviewCompositeLocalEnvironment({ binDirectory, dataDirectory, po
     reviewHash: crypto.createHash('sha256').update(JSON.stringify(report)).digest('hex') });
 }
 
-module.exports = { reviewCompositeLocalEnvironment };
+module.exports = { reviewCompositeLocalEnvironment, validateWindowsDirectory };
