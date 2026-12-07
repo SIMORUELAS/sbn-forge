@@ -8,10 +8,11 @@ const crypto = require('node:crypto');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 // Private synthetic workspace only. No caller-controlled filesystem paths.
-async function rehearseCompositeC5Reservations({ authorizationIds, concurrent = true } = {}) {
+async function rehearseCompositeC5Reservations({ authorizationIds, concurrent = true, interruptAfterConsumption = false } = {}) {
   if (!Array.isArray(authorizationIds) || authorizationIds.length !== 2 ||
       authorizationIds.some(id => typeof id !== 'string' || !UUID.test(id)) ||
-      typeof concurrent !== 'boolean') {
+      typeof concurrent !== 'boolean' || typeof interruptAfterConsumption !== 'boolean' ||
+      (concurrent && interruptAfterConsumption)) {
     throw new Error('COMPOSITE_C5_REHEARSAL_INVALID');
   }
   const ids = [...authorizationIds];
@@ -26,7 +27,7 @@ async function rehearseCompositeC5Reservations({ authorizationIds, concurrent = 
       await handle.close();
     }
   }
-  async function attempt(id) {
+  async function acquire(id) {
     try {
       await writeExclusive(lock, { synthetic: true, id });
     } catch (error) {
@@ -35,29 +36,38 @@ async function rehearseCompositeC5Reservations({ authorizationIds, concurrent = 
       }
       throw error;
     }
+    return 'ACQUIRED';
+  }
+  async function consume(id) {
     try {
-      try {
-        await writeExclusive(path.join(directory, 'c5-' + id + '.json'), { synthetic: true, id });
-      } catch (error) {
-        if (error.code === 'EEXIST') {
-          return 'ALREADY_CONSUMED';
-        }
-        throw error;
+      await writeExclusive(path.join(directory, 'c5-' + id + '.json'), { synthetic: true, id });
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        await fs.unlink(lock);
+        return 'ALREADY_CONSUMED';
       }
-      return 'SYNTHETIC_RESERVED';
-    } finally {
-      await fs.unlink(lock);
+      throw error;
     }
+    if (interruptAfterConsumption) {
+      return 'SYNTHETIC_INTERRUPTED';
+    }
+    await fs.unlink(lock);
+    return 'SYNTHETIC_RESERVED';
+  }
+  async function attempt(id) {
+    const result = await acquire(id);
+    return result === 'ACQUIRED' ? consume(id) : result;
   }
   try {
     let outcomes;
     if (concurrent) {
-      const settled = await Promise.allSettled(ids.map(attempt));
+      const settled = await Promise.allSettled(ids.map(acquire));
       const failure = settled.find(result => result.status === 'rejected');
       if (failure) {
         throw failure.reason;
       }
-      outcomes = settled.map(result => result.value);
+      outcomes = await Promise.all(settled.map((result, index) =>
+        result.value === 'ACQUIRED' ? consume(ids[index]) : result.value));
     } else {
       outcomes = [await attempt(ids[0]), await attempt(ids[1])];
     }
@@ -66,6 +76,7 @@ async function rehearseCompositeC5Reservations({ authorizationIds, concurrent = 
       kind: 'studio.composite.pg.c5-reservation-rehearsal', version: 1,
       synthetic: true, concurrent, outcomes: Object.freeze(outcomes),
       recordCount: records.length,
+      lockRetained: (await fs.readdir(directory)).includes('c5-cluster-55439.lock'),
       recordHashes: Object.freeze(await Promise.all(records.map(async name =>
         crypto.createHash('sha256').update(await fs.readFile(path.join(directory, name))).digest('hex')))),
       protectedLedgerVerified: false, replayProtectionVerified: false,
