@@ -165,3 +165,26 @@ test('physical provisioning remains blocked', async () => {
   const { c, options } = attestation();
   await expect(admitCompositeC6Provisioning(c, options)).rejects.toThrow('COMPOSITE_C6_PHYSICAL_PROVISIONING_DISABLED');
 });
+
+const { reviewCompositeC6NativeEvidence } = require('../studio/composite-pg-c6-native-review');
+function nativeFixture(c) {
+  return { kind: 'studio.composite.pg.c6.native-observation', version: 1,
+    observedAt: c.observation.observedAt, processStartedAt: c.observation.processStartedAt,
+    postmasterPid: 123, windowsAccount: 'SBNForgePgTest', accountSid: 'S-1-5-21-1-2-3-1001',
+    executablePath: c.outcome.identity.executablePath, executableSha256: 'a'.repeat(64),
+    executableBytes: 100, address: '127.0.0.1', port: 55439, directServiceAssociationObserved: false };
+}
+test('matching native declaration does not establish independent trust', () => {
+  const { c, options } = attestation();
+  const report = reviewCompositeC6NativeEvidence(c, options, nativeFixture(c));
+  expect(report.declaredNativeMatched).toBe(true);
+  expect(report.nativeEvidenceSigned).toBe(false);
+  expect(report.provisioningAuthorized).toBe(false);
+});
+test.each([['postmasterPid',124], ['accountSid','S-1-5-18'], ['executableBytes',101],
+  ['directServiceAssociationObserved',true], ['observedAt',99999], ['port',5432]])('rejects native mismatch %s', (field,value) => {
+  const { c, options } = attestation();
+  const native = nativeFixture(c);
+  native[field] = value;
+  expect(() => reviewCompositeC6NativeEvidence(c, options, native)).toThrow('COMPOSITE_C6_NATIVE_EVIDENCE_MISMATCH');
+});

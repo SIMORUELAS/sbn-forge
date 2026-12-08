@@ -1,0 +1,3 @@
+# C6 native observation and validation
+
+Read-only elevated Windows collector checks the dedicated listener, executable path and on-disk digest, local account SID, direct service association and process creation time before and after inspection. It is not executed by validation. It does not prove the listener is the postmaster, absence of service ancestry, loaded image integrity, independent provenance or atomicity. Native review correlates declared observations with signed C6 identity; the native evidence itself is not signed. SQL collection and protected trust/ledger remain pending. Physical provisioning remains disabled. Targeted validation: 32 tests, lint and PowerShell parser only. No real SQL or process startup.
