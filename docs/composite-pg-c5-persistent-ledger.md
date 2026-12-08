@@ -1,0 +1,3 @@
+# C5 persistent ledger primitive
+
+Exclusive file creation and file sync retain the resource lock and permanent consumption record. No automatic unlock, deletion or retry. Expiration and duplicate consumption leave the lock for reconciliation. Tests use private temporary directories only. The exported low-level primitive is not an authorization boundary; it accepts a directory and plan and must not be exposed to untrusted callers. Physical entry point is explicitly disabled. Independent ACL and ancestor checks, protected approval integration, directory metadata durability across power loss and reconciliation protocol remain required. No process execution is implemented.
