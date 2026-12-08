@@ -114,3 +114,37 @@ test('rejects arbitrary startup scenario', async () => {
   const { input, options, history } = startupSetup(Date.now());
   await expect(simulateCompositeC5Startup(input, options, history, 'restart')).rejects.toThrow('COMPOSITE_C5_STARTUP_SCENARIO_INVALID');
 });
+
+function successfulOutcome(input, options, history) {
+  const admission = reviewCompositeC5StartupAdmission(input, options, history, options.now);
+  return { admissionHash: admission.admissionHash, admittedAt: options.now, exitCode: 0, interrupted: false,
+    identity: { physicalIdentifier: '123456789', liveIdentifier: '123456789',
+      liveDataDirectory: 'C:\\SBN_FORGE_TEST\\data', address: '127.0.0.1', port: 55439,
+      windowsAccount: 'SBNForgePgTest', postmasterPid: 123, listenerPid: 123,
+      executablePath: 'C:\\PostgreSQL\\15\\bin\\postgres.exe', executableSha256: 'a'.repeat(64),
+      executableBytes: 100, serviceRegistered: false, processStartedAt: options.now, observedAt: options.now,
+      listeners: [{ address: '127.0.0.1', port: 55439, pid: 123 }] } };
+}
+test('matching process evidence remains declarative', () => {
+  const { input, options, history } = startupSetup();
+  const report = reviewCompositeC5StartupOutcome(input, options, history, successfulOutcome(input, options, history), options.now);
+  expect(report.status).toBe('DECLARED_SUCCESS');
+  expect(report.independentEvidenceVerified).toBe(false);
+});
+test.each([['executablePath', 'C:\\Other\\postgres.exe'], ['executableSha256', 'b'.repeat(64)],
+  ['executableBytes', 101], ['serviceRegistered', true], ['processStartedAt', 1],
+  ['observedAt', 99999], ['listeners', [{ address: '0.0.0.0', port: 55439, pid: 123 }]],
+  ['listeners', [{ address: '127.0.0.1', port: 55439, pid: 124 }]],
+  ['listeners', []]])('rejects process mismatch %s', (field, value) => {
+  const { input, options, history } = startupSetup();
+  const outcome = successfulOutcome(input, options, history);
+  outcome.identity[field] = value;
+  expect(() => reviewCompositeC5StartupOutcome(input, options, history, outcome, options.now)).toThrow('COMPOSITE_C5_STARTUP_PROCESS_MISMATCH');
+});
+test('rejects different physical and live cluster from approved history', () => {
+  const { input, options, history } = startupSetup();
+  const outcome = successfulOutcome(input, options, history);
+  outcome.identity.physicalIdentifier = '123456790';
+  outcome.identity.liveIdentifier = '123456790';
+  expect(() => reviewCompositeC5StartupOutcome(input, options, history, outcome, options.now)).toThrow('COMPOSITE_C5_STARTUP_IDENTITY_MISMATCH');
+});

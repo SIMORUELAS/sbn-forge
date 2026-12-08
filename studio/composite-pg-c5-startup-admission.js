@@ -8,6 +8,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { persistReservation } = require('./composite-pg-c5-persistent-ledger');
+const { validateWindowsDirectory } = require('./composite-pg-local-environment-review');
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const disabled = Object.freeze({ executable: false, startupAuthorized: false,
   clusterInitializationAuthorized: false, provisioningAuthorized: false, fixtureExecutionAuthorized: false,
@@ -56,6 +57,22 @@ function reviewCompositeC5StartupOutcome(input, options, history, outcome, now =
     if (identity.identifierHash !== admission.identifierHash) {
       throw new Error('COMPOSITE_C5_STARTUP_IDENTITY_MISMATCH');
     }
+    const observed = outcome.identity;
+    const expected = input.initialInput.inventory.binaries.find(entry => entry.name === 'postgres.exe');
+    const executable = path.win32.join(validateWindowsDirectory(input.initialInput.inventory.binDirectory), 'postgres.exe');
+    if (typeof observed.executablePath !== 'string' ||
+        observed.executablePath.toLowerCase() !== executable.toLowerCase() ||
+        observed.executableSha256 !== expected.sha256 ||
+        observed.executableBytes !== expected.bytes ||
+        observed.serviceRegistered !== false ||
+        !Number.isSafeInteger(observed.processStartedAt) || observed.processStartedAt < admission.admittedAt ||
+        !Number.isSafeInteger(observed.observedAt) || observed.observedAt < observed.processStartedAt ||
+        observed.observedAt > now || now - observed.observedAt > 60000 ||
+        !Array.isArray(observed.listeners) || observed.listeners.length !== 1 ||
+        observed.listeners[0].address !== '127.0.0.1' || observed.listeners[0].port !== 55439 ||
+        observed.listeners[0].pid !== observed.postmasterPid) {
+      throw new Error('COMPOSITE_C5_STARTUP_PROCESS_MISMATCH');
+    }
     identityReviewHash = identity.reviewHash;
   }
   const report = { kind: 'studio.composite.pg.c5.startup-outcome', version: 1,
@@ -87,7 +104,12 @@ async function simulateCompositeC5Startup(input, options, history, scenario) {
       const id = input.initialization.systemIdentifier;
       outcome.identity = { physicalIdentifier: id, liveIdentifier: id,
         liveDataDirectory: 'C:\\SBN_FORGE_TEST\\data', address: '127.0.0.1', port: 55439,
-        windowsAccount: 'SBNForgePgTest', postmasterPid: 123, listenerPid: 123 };
+        windowsAccount: 'SBNForgePgTest', postmasterPid: 123, listenerPid: 123,
+        executablePath: path.win32.join(input.initialInput.inventory.binDirectory, 'postgres.exe'),
+        executableSha256: input.initialInput.inventory.binaries.find(entry => entry.name === 'postgres.exe').sha256,
+        executableBytes: input.initialInput.inventory.binaries.find(entry => entry.name === 'postgres.exe').bytes,
+        serviceRegistered: false, processStartedAt: now, observedAt: Date.now(),
+        listeners: [{ address: '127.0.0.1', port: 55439, pid: 123 }] };
     }
     const review = reviewCompositeC5StartupOutcome(input, options, history, outcome);
     return Object.freeze({ synthetic: true, scenario, status: review.status,
