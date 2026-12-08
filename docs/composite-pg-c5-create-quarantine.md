@@ -1,0 +1,3 @@
+# C5-C administrative quarantine
+
+The script defaults to plan-only. Apply requires elevation, an explicit switch, a SecureString password and ShouldProcess approval. It rejects existing resources, creates directories exclusively with protected Administrators/SYSTEM ACLs, and creates a disabled local account. It deliberately grants no runner rights and does not create data or a certification record. Partial failure leaves resources in place for independent reconciliation; no automatic rollback or adoption. Native interop compilation and actual Windows execution remain untested. Do not apply until separately authorized. This is a quarantine stage, not operational readiness.
