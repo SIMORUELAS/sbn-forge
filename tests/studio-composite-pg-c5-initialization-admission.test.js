@@ -1,8 +1,8 @@
 'use strict';
 const crypto = require('node:crypto');
 const { createCompositeC5OperationScope, reviewCompositeC5ScopedApproval } = require('../studio/composite-pg-c5-scoped-approval');
-const { reviewCompositeC5Initialization, reviewCompositeC5InitializationOutcome, executeCompositeC5Initialization } = require('../studio/composite-pg-c5-initialization-admission');
-function fixture(operation = 'prepare', suppliedInput) {
+const { reviewCompositeC5Initialization, reviewCompositeC5InitializationOutcome, executeCompositeC5Initialization, rehearseCompositeC5Initialization } = require('../studio/composite-pg-c5-initialization-admission');
+function fixture(operation = 'prepare', suppliedInput, now = 100000) {
   const input = suppliedInput || { administrativeInventory: { rootDirectory: 'C:\\SBN_FORGE_TEST',
     accountExists: false, accountEnabled: null, dataExists: false, evidenceExists: false,
     directories: ['', 'logs', 'security', 'security\\trust', 'security\\ledger', 'evidence',
@@ -10,7 +10,6 @@ function fixture(operation = 'prepare', suppliedInput) {
       .map(name => ({ name, exists: false, reparsePoint: false, isDirectory: false })) } };
   const scope = createCompositeC5OperationScope(operation, input);
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
-  const now = 100000;
   const signer = { id: 'admin', purpose: scope.purpose, enabled: true, revoked: false,
     validFrom: now - 1000, validUntil: now + 100000,
     publicKey: publicKey.export({ type: 'spki', format: 'pem' }) };
@@ -33,8 +32,8 @@ function ready() {
   return input;
 }
 
-function setup() {
-  const { input, options } = fixture('initialize', ready());
+function setup(now = 100000) {
+  const { input, options } = fixture('initialize', ready(), now);
   const approval = reviewCompositeC5ScopedApproval('initialize', input, options);
   const transition = { authorizationId: approval.authorizationId, approvalReviewHash: approval.reviewHash,
     planHash: approval.stateHash, observedAt: options.now, dataDirectory: 'C:\\SBN_FORGE_TEST\\data',
@@ -60,7 +59,7 @@ test.each([['empty', false], ['reparsePoint', true], ['portInUse', true],
 test.each([true, false])('outcome interruption=%s never releases lock', interrupted => {
   const { input, options, transition } = setup();
   const admission = reviewCompositeC5Initialization(input, options, transition, options.now);
-  const outcome = { admissionHash: admission.admissionHash, exitCode: 0, interrupted,
+  const outcome = { admittedAt: options.now, admissionHash: admission.admissionHash, exitCode: 0, interrupted,
     pgVersion: '15', clusterState: 'shut down', dataDirectoryCreated: true, postmasterPresent: false,
     systemIdentifier: '123456789' };
   const report = reviewCompositeC5InitializationOutcome(input, options, transition, outcome, options.now);
@@ -71,4 +70,33 @@ test.each([true, false])('outcome interruption=%s never releases lock', interrup
 test('physical entry rejects expired synthetic approval', async () => {
   const { input, options, transition } = setup();
   await expect(executeCompositeC5Initialization(input, options, transition)).rejects.toThrow('COMPOSITE_C5_SCOPED_APPROVAL_INVALID');
+});
+
+test('historical outcome can be reconciled after expiry without authorization', () => {
+  const { input, options, transition } = setup();
+  const admission = reviewCompositeC5Initialization(input, options, transition, options.now);
+  const result = reviewCompositeC5InitializationOutcome(input, options, transition,
+    { admittedAt: options.now, admissionHash: admission.admissionHash, exitCode: 1, interrupted: true },
+    options.approval.expiresAt + 1000);
+  expect(result.status).toBe('RECONCILIATION_REQUIRED');
+  expect(result.lockReleaseAllowed).toBe(false);
+});
+test('rejects changed historical admission timestamp', () => {
+  const { input, options, transition } = setup();
+  const admission = reviewCompositeC5Initialization(input, options, transition, options.now);
+  expect(() => reviewCompositeC5InitializationOutcome(input, options, transition,
+    { admittedAt: options.now + 1, admissionHash: admission.admissionHash, exitCode: 1, interrupted: true },
+    options.now + 2)).toThrow('COMPOSITE_C5_INITIALIZATION_OUTCOME_INVALID');
+});
+test('valid current physical request remains disabled', async () => {
+  const { input, options, transition } = setup(Date.now());
+  await expect(executeCompositeC5Initialization(input, options, transition)).rejects.toThrow('COMPOSITE_C5_PHYSICAL_EXECUTOR_DISABLED');
+});
+test('synthetic reservation and outcome retain lock and deny execution', async () => {
+  const { input, options, transition } = setup(Date.now());
+  const result = await rehearseCompositeC5Initialization(input, options, transition, { exitCode: 1, interrupted: true });
+  expect(result.synthetic).toBe(true);
+  expect(result.lockRetained).toBe(true);
+  expect(result.status).toBe('RECONCILIATION_REQUIRED');
+  expect(result.clusterInitializationAuthorized).toBe(false);
 });

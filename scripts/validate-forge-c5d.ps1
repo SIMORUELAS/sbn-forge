@@ -34,7 +34,7 @@ Invoke-Checked "npm.cmd" @("test", "--", "--runTestsByPath",
     "tests/studio-composite-pg-c5-initialization-admission.test.js",
     "--json", "--outputFile=$evidence")
 $result = Get-Content -LiteralPath $evidence -Raw | ConvertFrom-Json
-if ($result.numTotalTests -ne 13 -or $result.numPassedTests -ne 13 -or $result.numFailedTests -ne 0 -or $result.numPassedTestSuites -ne 1) {
+if ($result.numTotalTests -ne 17 -or $result.numPassedTests -ne 17 -or $result.numFailedTests -ne 0 -or $result.numPassedTestSuites -ne 1) {
     throw "Unexpected test totals."
 }
 Write-Host "Evidence: $evidence"

@@ -4,6 +4,10 @@ const { createCompositeC5OperationPlan } = require('./composite-pg-c5-operation-
 const { reviewCompositeC5ScopedApproval } = require('./composite-pg-c5-scoped-approval');
 const { validateSystemIdentifier } = require('./composite-pg-instance-identity');
 const { validateWindowsDirectory } = require('./composite-pg-local-environment-review');
+const { persistReservation } = require('./composite-pg-c5-persistent-ledger');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const disabled = Object.freeze({ executable: false, clusterInitializationAuthorized: false,
   startupAuthorized: false, provisioningAuthorized: false, fixtureExecutionAuthorized: false,
@@ -29,7 +33,7 @@ function reviewCompositeC5Initialization(input, options, transition, now = Date.
     planHash: plan.planHash, approvalReviewHash: approval.reviewHash,
     authorizationId: approval.authorizationId, transitionHash: digest(transition),
     descriptor: plan.initialization, identityDescriptor: plan.physicalIdentity,
-    expiresAt: approval.expiresAt, declaredTransitionMatched: true,
+    admittedAt: now, expiresAt: approval.expiresAt, declaredTransitionMatched: true,
     independentEvidenceVerified: false, protectedLedgerVerified: false,
     blockers: Object.freeze([...plan.blockers, 'INDEPENDENT_TRANSITION_EVIDENCE_REQUIRED',
       'PROTECTED_RESERVATION_REQUIRED', 'PHYSICAL_EXECUTOR_DISABLED']), ...disabled };
@@ -37,7 +41,12 @@ function reviewCompositeC5Initialization(input, options, transition, now = Date.
 }
 
 function reviewCompositeC5InitializationOutcome(input, options, transition, outcome, now = Date.now()) {
-  const admission = reviewCompositeC5Initialization(input, options, transition, now);
+  if (!outcome || !Number.isSafeInteger(outcome.admittedAt) ||
+      !Number.isSafeInteger(now) || outcome.admittedAt > now) {
+    throw new Error('COMPOSITE_C5_INITIALIZATION_OUTCOME_INVALID');
+  }
+  // Historical reconstruction is for reconciliation only, never execution.
+  const admission = reviewCompositeC5Initialization(input, options, transition, outcome.admittedAt);
   if (!outcome || outcome.admissionHash !== admission.admissionHash ||
       !Number.isSafeInteger(outcome.exitCode) || typeof outcome.interrupted !== 'boolean') {
     throw new Error('COMPOSITE_C5_INITIALIZATION_OUTCOME_INVALID');
@@ -48,6 +57,7 @@ function reviewCompositeC5InitializationOutcome(input, options, transition, outc
   const identifierHash = success ? crypto.createHash('sha256').update(validateSystemIdentifier(outcome.systemIdentifier)).digest('hex') : null;
   const report = { kind: 'studio.composite.pg.c5.initialization-outcome', version: 1,
     admissionHash: admission.admissionHash, planHash: admission.planHash,
+    historicalReview: true, outcomeHash: digest(outcome),
     status: success ? 'DECLARED_SUCCESS' : 'RECONCILIATION_REQUIRED', identifierHash,
     lockReleaseAllowed: false, automaticRetryAllowed: false, independentEvidenceVerified: false,
     freshInitializationVerified: false, ...disabled };
@@ -58,4 +68,21 @@ async function executeCompositeC5Initialization(input, options, transition) {
   reviewCompositeC5Initialization(input, options, transition);
   throw new Error('COMPOSITE_C5_PHYSICAL_EXECUTOR_DISABLED');
 }
-module.exports = { reviewCompositeC5Initialization, reviewCompositeC5InitializationOutcome, executeCompositeC5Initialization };
+// Private temporary ledger only; no physical execution or caller-selected path.
+async function rehearseCompositeC5Initialization(input, options, transition, outcome) {
+  const now = Date.now();
+  const admission = reviewCompositeC5Initialization(input, options, transition, now);
+  const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'forge-c5d-')));
+  try {
+    const receipt = await persistReservation(directory, { authorizationId: admission.authorizationId,
+      operation: 'initialize', reservationPlanHash: admission.admissionHash, expiresAt: admission.expiresAt });
+    const review = reviewCompositeC5InitializationOutcome(input, options, transition,
+      { ...outcome, admissionHash: admission.admissionHash, admittedAt: now }, Date.now());
+    return Object.freeze({ synthetic: true, admissionHash: admission.admissionHash,
+      receiptHash: receipt.recordHash, outcomeReviewHash: review.reviewHash,
+      status: review.status, lockRetained: receipt.lockRetained, ...disabled });
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
+module.exports = { rehearseCompositeC5Initialization, reviewCompositeC5Initialization, reviewCompositeC5InitializationOutcome, executeCompositeC5Initialization };
