@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const { createCompositeC5OperationScope, reviewCompositeC5ScopedApproval } = require('../studio/composite-pg-c5-scoped-approval');
-const { reviewCompositeC5Initialization, reviewCompositeC5InitializationOutcome, executeCompositeC5Initialization, rehearseCompositeC5Initialization } = require('../studio/composite-pg-c5-initialization-admission');
+const { reviewCompositeC5Initialization, reviewCompositeC5InitializationOutcome, executeCompositeC5Initialization, rehearseCompositeC5Initialization, simulateCompositeC5Initialization } = require('../studio/composite-pg-c5-initialization-admission');
 function fixture(operation = 'prepare', suppliedInput, now = 100000) {
   const input = suppliedInput || { administrativeInventory: { rootDirectory: 'C:\\SBN_FORGE_TEST',
     accountExists: false, accountEnabled: null, dataExists: false, evidenceExists: false,
@@ -99,4 +99,19 @@ test('synthetic reservation and outcome retain lock and deny execution', async (
   expect(result.lockRetained).toBe(true);
   expect(result.status).toBe('RECONCILIATION_REQUIRED');
   expect(result.clusterInitializationAuthorized).toBe(false);
+});
+
+test.each([['success', 'DECLARED_SUCCESS'], ['failure', 'RECONCILIATION_REQUIRED'],
+  ['interruption', 'RECONCILIATION_REQUIRED']])('closed simulation %s', async (scenario, status) => {
+  const { input, options, transition } = setup(Date.now());
+  const report = await simulateCompositeC5Initialization(input, options, transition, scenario);
+  expect(report.status).toBe(status);
+  expect(report.lockRetained).toBe(true);
+  expect(report.executable).toBe(false);
+  expect(report.startupAuthorized).toBe(false);
+  expect(report.receiptHash).toMatch(/^[a-f0-9]{64}$/);
+});
+test.each(['constructor', 'unknown', { command: 'initdb.exe' }])('rejects unsupported scenario %p', async scenario => {
+  const { input, options, transition } = setup(Date.now());
+  await expect(simulateCompositeC5Initialization(input, options, transition, scenario)).rejects.toThrow('COMPOSITE_C5_SIMULATION_SCENARIO_INVALID');
 });

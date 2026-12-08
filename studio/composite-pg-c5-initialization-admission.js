@@ -85,4 +85,17 @@ async function rehearseCompositeC5Initialization(input, options, transition, out
     await fs.rm(directory, { recursive: true, force: true });
   }
 }
-module.exports = { rehearseCompositeC5Initialization, reviewCompositeC5Initialization, reviewCompositeC5InitializationOutcome, executeCompositeC5Initialization };
+// Closed synthetic adapter: no callbacks, subprocesses, credentials or arbitrary commands.
+async function simulateCompositeC5Initialization(input, options, transition, scenario) {
+  const outcomes = {
+    success: { exitCode: 0, interrupted: false, pgVersion: '15', clusterState: 'shut down',
+      dataDirectoryCreated: true, postmasterPresent: false, systemIdentifier: '123456789' },
+    failure: { exitCode: 1, interrupted: false },
+    interruption: { exitCode: 1, interrupted: true }
+  };
+  if (typeof scenario !== 'string' || !Object.hasOwn(outcomes, scenario)) {
+    throw new Error('COMPOSITE_C5_SIMULATION_SCENARIO_INVALID');
+  }
+  return rehearseCompositeC5Initialization(input, options, transition, outcomes[scenario]);
+}
+module.exports = { simulateCompositeC5Initialization, rehearseCompositeC5Initialization, reviewCompositeC5Initialization, reviewCompositeC5InitializationOutcome, executeCompositeC5Initialization };
