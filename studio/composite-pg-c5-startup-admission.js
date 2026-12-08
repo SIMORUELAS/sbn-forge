@@ -4,6 +4,10 @@ const { reviewCompositeC5Startup } = require('./composite-pg-c5-startup-review')
 const { reviewCompositeC5ScopedApproval } = require('./composite-pg-c5-scoped-approval');
 const { reviewCompositeC5Identity } = require('./composite-pg-c5-identity-review');
 const { reviewCompositeC5InitializationOutcome } = require('./composite-pg-c5-initialization-admission');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { persistReservation } = require('./composite-pg-c5-persistent-ledger');
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const disabled = Object.freeze({ executable: false, startupAuthorized: false,
   clusterInitializationAuthorized: false, provisioningAuthorized: false, fixtureExecutionAuthorized: false,
@@ -19,12 +23,20 @@ function reviewCompositeC5StartupAdmission(input, options, history, now = Date.n
       history.options.approval.authorizationId === approval.authorizationId) {
     throw new Error('COMPOSITE_C5_STARTUP_HISTORY_MISMATCH');
   }
+  const payload = { purpose: 'forge-c5-startup-history-v1', authorizationId: approval.authorizationId,
+    approvalReviewHash: approval.reviewHash, initializationReviewHash: prior.reviewHash };
+  const key = crypto.createPublicKey(options.signer.publicKey);
+  if (typeof options.historySignature !== 'string' ||
+      !/^[A-Za-z0-9+/]{86}==$/.test(options.historySignature) ||
+      !crypto.verify(null, Buffer.from(JSON.stringify(payload)), key, Buffer.from(options.historySignature, 'base64'))) {
+    throw new Error('COMPOSITE_C5_STARTUP_HISTORY_SIGNATURE_INVALID');
+  }
   const report = { kind: 'studio.composite.pg.c5.startup-admission', version: 1,
     stateHash: state.reviewHash, initializationReviewHash: prior.reviewHash,
     approvalReviewHash: approval.reviewHash, authorizationId: approval.authorizationId,
     identifierHash: state.identifierHash, descriptor: state.startup, admittedAt: now,
     expiresAt: approval.expiresAt, independentEvidenceVerified: false,
-    historyBoundByStartupSignature: false, protectedLedgerVerified: false, ...disabled };
+    historyBoundByStartupSignature: true, protectedLedgerVerified: false, ...disabled };
   return Object.freeze({ ...report, admissionHash: digest(report) });
 }
 
@@ -58,4 +70,32 @@ async function executeCompositeC5Startup(input, options, history) {
   reviewCompositeC5StartupAdmission(input, options, history);
   throw new Error('COMPOSITE_C5_PHYSICAL_STARTUP_DISABLED');
 }
-module.exports = { reviewCompositeC5StartupAdmission, reviewCompositeC5StartupOutcome, executeCompositeC5Startup };
+async function simulateCompositeC5Startup(input, options, history, scenario) {
+  if (!['success', 'failure', 'interruption', 'timeout'].includes(scenario)) {
+    throw new Error('COMPOSITE_C5_STARTUP_SCENARIO_INVALID');
+  }
+  const now = Date.now();
+  const admission = reviewCompositeC5StartupAdmission(input, options, history, now);
+  const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'forge-c5e-')));
+  try {
+    const receipt = await persistReservation(directory, { authorizationId: admission.authorizationId,
+      operation: 'startup', reservationPlanHash: admission.admissionHash, expiresAt: admission.expiresAt });
+    const outcome = { admissionHash: admission.admissionHash, admittedAt: now,
+      exitCode: scenario === 'success' ? 0 : 1,
+      interrupted: scenario === 'interruption' || scenario === 'timeout' };
+    if (scenario === 'success') {
+      const id = input.initialization.systemIdentifier;
+      outcome.identity = { physicalIdentifier: id, liveIdentifier: id,
+        liveDataDirectory: 'C:\\SBN_FORGE_TEST\\data', address: '127.0.0.1', port: 55439,
+        windowsAccount: 'SBNForgePgTest', postmasterPid: 123, listenerPid: 123 };
+    }
+    const review = reviewCompositeC5StartupOutcome(input, options, history, outcome);
+    return Object.freeze({ synthetic: true, scenario, status: review.status,
+      admissionHash: admission.admissionHash, receiptHash: receipt.recordHash,
+      outcomeReviewHash: review.reviewHash, lockRetained: receipt.lockRetained,
+      lockReleaseAllowed: false, automaticRetryAllowed: false, ...disabled });
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
+module.exports = { simulateCompositeC5Startup, reviewCompositeC5StartupAdmission, reviewCompositeC5StartupOutcome, executeCompositeC5Startup };
