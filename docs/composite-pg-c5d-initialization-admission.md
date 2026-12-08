@@ -1,0 +1,3 @@
+# C5-D initialization admission
+
+Declared transition review binds a signed v2 initialize approval to an empty administrator-created directory, dedicated account, port and declared access observations. Reuses fixed initdb descriptor. No process launch or account mutation. Outcome review is synthetic, requires approval still valid at review time, never releases locks, and does not produce trusted startup evidence. Physical ledger, native token/ACL evidence, fresh executable provenance, durable reconciliation and actual executor remain disabled or pending. 13 targeted tests expected; no live integration.
