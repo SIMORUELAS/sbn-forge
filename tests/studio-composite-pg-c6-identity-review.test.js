@@ -105,3 +105,63 @@ test('rejects stale current observation', () => {
   const c = context();
   expect(() => reviewCompositeC6Identity(c.input, c.options, c.history, c.outcome, c.observation, c.options.now + 60001)).toThrow('COMPOSITE_C6_IDENTITY_MISMATCH');
 });
+
+const { createCompositeC6SqlContract, reviewCompositeC6Attestation, admitCompositeC6Provisioning } = require('../studio/composite-pg-c6-attestation');
+function attestation() {
+  const c = context();
+  const now = c.options.now;
+  const identity = reviewCompositeC6Identity(c.input, c.options, c.history, c.outcome, c.observation, now);
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const fingerprint = crypto.createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
+  const evidence = { version: 1, purpose: 'forge-c6-identity-v1', identityReviewHash: identity.reviewHash,
+    signerId: 'admin', issuedAt: now, expiresAt: now + 30000 };
+  const signer = { id: 'admin', purpose: evidence.purpose, enabled: true, revoked: false,
+    validFrom: now - 1000, validUntil: now + 60000, fingerprint,
+    publicKey: publicKey.export({ type: 'spki', format: 'pem' }) };
+  return { c, options: { evidence, signature: crypto.sign(null, Buffer.from(JSON.stringify(evidence)), privateKey).toString('base64'),
+    trustPolicy: { version: 1, signers: [signer] }, pinnedFingerprint: fingerprint, now } };
+}
+test('SQL contract is fixed and non executable', () => {
+  const contract = createCompositeC6SqlContract();
+  expect(contract.text).toContain('pg_catalog.pg_control_system()');
+  expect(contract.values).toEqual([]);
+  expect(contract.executable).toBe(false);
+});
+test('valid attestation remains non authorizing', () => {
+  const { c, options } = attestation();
+  const report = reviewCompositeC6Attestation(c, options);
+  expect(report.signatureVerified).toBe(true);
+  expect(report.certified).toBe(false);
+});
+test.each(['revoked','disabled','duplicate'])('rejects signer policy %s', mode => {
+  const { c, options } = attestation();
+  const signer = options.trustPolicy.signers[0];
+  if (mode === 'revoked') { signer.revoked = true; }
+  if (mode === 'disabled') { signer.enabled = false; }
+  if (mode === 'duplicate') { options.trustPolicy.signers.push(signer); }
+  expect(() => reviewCompositeC6Attestation(c, options)).toThrow('COMPOSITE_C6_SIGNER_UNTRUSTED');
+});
+test('rejects expired attestation', () => {
+  const { c, options } = attestation();
+  options.now = options.evidence.expiresAt;
+  expect(() => reviewCompositeC6Attestation(c, options)).toThrow('COMPOSITE_C6_ATTESTATION_INVALID');
+});
+test('rejects substituted fingerprint', () => {
+  const { c, options } = attestation();
+  options.pinnedFingerprint = 'a'.repeat(64);
+  expect(() => reviewCompositeC6Attestation(c, options)).toThrow('COMPOSITE_C6_SIGNATURE_INVALID');
+});
+test('rejects changed signed expiry', () => {
+  const { c, options } = attestation();
+  options.evidence.expiresAt += 1;
+  expect(() => reviewCompositeC6Attestation(c, options)).toThrow('COMPOSITE_C6_SIGNATURE_INVALID');
+});
+test('rejects substituted observation', () => {
+  const { c, options } = attestation();
+  c.observation.extra = 'changed';
+  expect(() => reviewCompositeC6Attestation(c, options)).toThrow('COMPOSITE_C6_ATTESTATION_INVALID');
+});
+test('physical provisioning remains blocked', async () => {
+  const { c, options } = attestation();
+  await expect(admitCompositeC6Provisioning(c, options)).rejects.toThrow('COMPOSITE_C6_PHYSICAL_PROVISIONING_DISABLED');
+});
