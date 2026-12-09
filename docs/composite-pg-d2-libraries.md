@@ -1,0 +1,3 @@
+# D2 library inventory
+
+Read-only Windows inventory of six executables and immediate bin DLLs, checks DOS/PE machine header, hashes open file streams, records Authenticode status and SHA256 of signer certificate DER. Signed policy lists expected DLL hashes and publisher certificate pins. Unsigned or unpinned files block declared publisher match; legitimate unsigned distributions require separate independently approved policy before physical use. Does not parse imports, delay imports, transitive dependencies, system DLL resolution, dynamic loading, or verify independent publisher trust. Native script not yet run on Windows. Fourteen new synthetic tests pending. No execution or installation authorized.

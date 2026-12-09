@@ -37,3 +37,19 @@ test('D2 signed current policy matches without physical certification',()=>{expe
 test.each(['15.0','15.20'])('D2 blocks unapproved release against %s',requiredRelease=>{expect(securityReview(securitySetup({requiredRelease})).blockers).toContain('RELEASE_NOT_APPROVED');});
 test.each([['source','https://example.com'],['securitySource','https://example.com'],['requiredRelease','16.1'],['expiresAt',now],['reviewedAt',now+1],['supportEndsAt',now],['expiresAt',now+604800001]])('D2 rejects invalid signed policy %s',(field,value)=>{expect(()=>securityReview(securitySetup({[field]:value}))).toThrow('COMPOSITE_D2_SECURITY_POLICY_INVALID');});
 test('D2 rejects unsigned policy modification',()=>{const x=securitySetup();x.policy.requiredRelease='15.2';expect(()=>securityReview(x)).toThrow('COMPOSITE_D2_SECURITY_POLICY_INVALID');});
+
+const {reviewCompositeD2Libraries}=require('../studio/composite-pg-d2-libraries');
+function librarySetup(){
+ const libraryReference=[{name:'libpq.dll',sha256:digest('libpq.dll'),bytes:200}];
+ const publisherPins=['c'.repeat(64)];
+ const x=securitySetup({libraryReference,publisherPins});
+ const files=[...x.input.reference.binaries,...libraryReference].map(f=>({...f,machine:'AMD64',regularFile:true,reparsePoint:false,signatureStatus:'Valid',signerCertificateSha256:publisherPins[0]}));
+ return {...x,libraries:{securityReviewHash:securityReview(x).reviewHash,observedAt:now,files}};
+}
+const libraryReview=x=>reviewCompositeD2Libraries(x.input,x.observation,x.policy,x.libraries,now);
+test('D2 library inventory does not prove dependency closure',()=>{expect(libraryReview(librarySetup())).toMatchObject({declaredInventoryMatched:true,declaredPublisherMatched:true,dependencyClosureVerified:false,certified:false});});
+test.each(['NotSigned','HashMismatch','UnknownError'])('D2 blocks signature status %s',status=>{const x=librarySetup();x.libraries.files[0].signatureStatus=status;expect(libraryReview(x).blockers).toContain('PUBLISHER_SIGNATURE_REVIEW_REQUIRED:postgres.exe');});
+test('D2 blocks unpinned publisher',()=>{const x=librarySetup();x.libraries.files[0].signerCertificateSha256='d'.repeat(64);expect(libraryReview(x).declaredPublisherMatched).toBe(false);});
+test.each(['missing','duplicate','unexpected'])('D2 rejects %s library coverage',mode=>{const x=librarySetup();if(mode==='missing'){x.libraries.files.pop();}else if(mode==='duplicate'){x.libraries.files.push({...x.libraries.files[0]});}else{x.libraries.files.push({...x.libraries.files[0],name:'unexpected.dll'});}expect(()=>libraryReview(x)).toThrow('COMPOSITE_D2_LIBRARY_MISMATCH');});
+test.each([['machine','I386'],['sha256','bad'],['bytes',0],['reparsePoint',true],['regularFile',false]])('D2 rejects library mismatch %s',(field,value)=>{const x=librarySetup();x.libraries.files.at(-1)[field]=value;expect(()=>libraryReview(x)).toThrow('COMPOSITE_D2_LIBRARY_MISMATCH');});
+test('D2 rejects unbound library observation',()=>{const x=librarySetup();x.libraries.securityReviewHash='bad';expect(()=>libraryReview(x)).toThrow('COMPOSITE_D2_LIBRARY_INVALID');});
