@@ -183,15 +183,23 @@ function setupCatalog(){
 }
 
 const {reviewCompositeC9Plan,reviewCompositeC9Approval,persistCompositeC9Reservation,executeCompositeC9Privileges}=require('../studio/composite-pg-c9-approval');
-function setupC9(){
+function setupC9(markerColumns=false){
  const x=setupC8(),{base,extended}=setupCatalog();
+ if(markerColumns){
+ const names=['database_name','purpose','enabled'];
+ const b=base.results.find(r=>r.id==='markerColumns');
+ b.rows=names.flatMap((attname,i)=>['SELECT','INSERT','UPDATE','REFERENCES'].map(privilege=>({attnum:i+1,attname,privilege,allowed:privilege==='SELECT',grantable:false})));
+ extended.results.find(r=>r.id==='columnInventory').rows=names.map((_,i)=>({oid:4,attnum:i+1}));
+ extended.results.find(r=>r.id==='columnPrivileges').rows=b.rows.map(({attnum,privilege,allowed,grantable})=>({oid:4,attnum,privilege,allowed,grantable}));
+ extended.baseEvidenceHash=crypto.createHash('sha256').update(JSON.stringify(base)).digest('hex');
+ }
  const history={history:x.history,inventory:x.inventory,authorization:x.authorization,reviewedAt:x.now};
  const plan=reviewCompositeC9Plan(history,base,extended,x.now);
  const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519');
  const fingerprint=crypto.createHash('sha256').update(publicKey.export({type:'spki',format:'der'})).digest('hex');
  const approval={version:1,purpose:'forge-c9-privilege-review-v1',authorizationId:crypto.randomUUID(),planHash:plan.reviewHash,signerId:'admin',issuedAt:x.now,expiresAt:x.now+10000};
  const signer={id:'admin',purpose:approval.purpose,enabled:true,revoked:false,validFrom:x.now-1000,validUntil:x.now+60000,fingerprint,publicKey:publicKey.export({type:'spki',format:'pem'})};
- return {history,base,extended,now:x.now,authorization:{approval,trustPolicy:{version:1,signers:[signer]},pinnedFingerprint:fingerprint,signature:crypto.sign(null,Buffer.from(JSON.stringify(approval)),privateKey).toString('base64')}};
+ return {history,base,extended,now:x.now,privateKey,authorization:{approval,trustPolicy:{version:1,signers:[signer]},pinnedFingerprint:fingerprint,signature:crypto.sign(null,Buffer.from(JSON.stringify(approval)),privateKey).toString('base64')}};
 }
 const reviewC9=x=>reviewCompositeC9Approval(x.history,x.base,x.extended,x.authorization,x.now);
 test('C9 signed review never certifies physical privileges',()=>{expect(reviewC9(setupC9())).toMatchObject({signatureVerified:true,effectivePrivilegesVerified:false,privilegesModified:false,credentialActivationAuthorized:false});});
@@ -224,3 +232,23 @@ test('expired reservation retains lock',async()=>{
    expect(await fs.readdir(dir)).toEqual(['c9-cluster-55439.lock']);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+const {createCompositeC9MarkerContract,reviewCompositeC9Marker}=require('../studio/composite-pg-c9-marker');
+const {reviewCompositeC9ExtendedCatalog}=require('../studio/composite-pg-c9-extended');
+const {reviewCompositeC9MarkerBinding}=require('../studio/composite-pg-c9-marker-binding');
+function markerSetup(){
+ const x=setupC9(true),c=createCompositeC9MarkerContract();
+ const observation={contractHash:c.contractHash,extendedReviewHash:reviewCompositeC9ExtendedCatalog(x.base,x.extended,x.now).reviewHash,
+ observedAt:x.now,oid:4,owner:c.owner,columns:c.columns.map(v=>({...v,notNull:true})),
+ rows:[{database_name:c.marker.databaseName,purpose:c.marker.purpose,enabled:false}]};
+ const a=reviewC9(x),m=reviewCompositeC9Marker(x.base,x.extended,observation,x.now);
+ const payload={purpose:'forge-c9-marker-binding-v1',authorizationId:a.authorizationId,approvalReviewHash:a.reviewHash,markerReviewHash:m.reviewHash};
+ return {...x,observation,markerSignature:crypto.sign(null,Buffer.from(JSON.stringify(payload)),x.privateKey).toString('base64')};
+}
+const markerReview=x=>reviewCompositeC9MarkerBinding(x.history,x.base,x.extended,x.authorization,x.observation,x.markerSignature,x.now);
+test('signed disabled marker remains non authorizing',()=>{expect(markerReview(markerSetup())).toMatchObject({signatureVerified:true,markerConstraintsVerified:false,credentialActivationAuthorized:false,certified:false});});
+test.each(['oid','owner','contractHash','extendedReviewHash','observedAt'])('rejects invalid marker %s',field=>{const x=markerSetup();x.observation[field]='bad';expect(()=>markerReview(x)).toThrow('COMPOSITE_C9_MARKER_INVALID');});
+test('rejects enabled marker',()=>{const x=markerSetup();x.observation.rows[0].enabled=true;expect(()=>markerReview(x)).toThrow('COMPOSITE_C9_MARKER_INVALID');});
+test('rejects duplicate marker row',()=>{const x=markerSetup();x.observation.rows.push({...x.observation.rows[0]});expect(()=>markerReview(x)).toThrow('COMPOSITE_C9_MARKER_INVALID');});
+test('rejects nullable marker column',()=>{const x=markerSetup();x.observation.columns[0].notNull=false;expect(()=>markerReview(x)).toThrow('COMPOSITE_C9_MARKER_INVALID');});
+test('rejects invalid marker signature',()=>{const x=markerSetup();x.markerSignature='bad';expect(()=>markerReview(x)).toThrow('COMPOSITE_C9_MARKER_BINDING_INVALID');});
