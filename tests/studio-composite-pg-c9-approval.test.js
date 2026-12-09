@@ -352,3 +352,22 @@ test('D1 rejects incomplete database inventory',()=>{const x=isolationSetup();x.
 test.each([[[2,1]],[[1]],[[1,3]]])('D1 blocks wrong primary key %j',keys=>{const x=isolationSetup();x.isolation.results[1].rows[0].conkey=keys;expect(isolationReview(x).blockers).toContain('MARKER_PRIMARY_KEY_INVALID');});
 test.each([2,3])('D1 blocks unexpected marker behavior %s',index=>{const x=isolationSetup();x.isolation.results[index].rows.push({name:'unexpected'});expect(isolationReview(x).blockers).toContain('MARKER_BEHAVIOR_UNEXPECTED');});
 test('D1 rejects unbound marker review',()=>{const x=isolationSetup();x.isolation.markerReviewHash='bad';expect(()=>isolationReview(x)).toThrow('COMPOSITE_D1_ISOLATION_INVALID');});
+
+const {reviewCompositeD1Readiness,executeCompositeD1}=require('../studio/composite-pg-d1-coordinator');
+const {reviewCompositeD1LedgerInventory}=require('../studio/composite-pg-d1-reconciliation');
+const {createCompositeSharedReservationContract}=require('../studio/composite-pg-c10-shared-reservation');
+function d1CoordinatorSetup(){
+ const x=isolationSetup(),now=x.now;
+ const inventory={contractHash:createCompositeSharedReservationContract().contractHash,observedAt:now,entries:[]};
+ const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519');
+ const purpose='forge-d1-ledger-admission-v1';
+ const approval={version:1,purpose,authorizationId:crypto.randomUUID(),inventoryReviewHash:reviewCompositeD1LedgerInventory(inventory,now).reviewHash,signerId:'admin',issuedAt:now,expiresAt:now+1000};
+ const trust={purpose,signerId:'admin',enabled:true,revoked:false,validFrom:now-1,validUntil:now+2000,publicKey:publicKey.export({type:'spki',format:'pem'}),pinnedFingerprint:crypto.createHash('sha256').update(publicKey.export({type:'spki',format:'der'})).digest('hex')};
+ return {now,input:{inventory,authorization:{approval,signature:crypto.sign(null,Buffer.from(JSON.stringify(approval)),privateKey).toString('base64')},trust,base:x.base,extended:x.extended,marker:x.observation,isolation:x.isolation}};
+}
+test('D1 coordinator valid declared reviews never authorize physical execution',()=>{const x=d1CoordinatorSetup();expect(reviewCompositeD1Readiness(x.input,x.now)).toMatchObject({declaredReviewsMatched:true,physicalAdmissionAuthorized:false,executable:false,certified:false});});
+test('D1 coordinator preserves isolation blockers',()=>{const x=d1CoordinatorSetup();x.input.isolation.results[2].rows.push({tgname:'unexpected'});expect(reviewCompositeD1Readiness(x.input,x.now).blockers).toContain('MARKER_BEHAVIOR_UNEXPECTED');});
+test('D1 coordinator rejects invalid signature',()=>{const x=d1CoordinatorSetup();x.input.authorization.signature='bad';expect(()=>reviewCompositeD1Readiness(x.input,x.now)).toThrow('COMPOSITE_D1_SIGNATURE_INVALID');});
+test('D1 coordinator rejects missing evidence',()=>{const x=d1CoordinatorSetup();delete x.input.isolation;expect(()=>reviewCompositeD1Readiness(x.input,x.now)).toThrow('COMPOSITE_D1_ISOLATION_INVALID');});
+test('D1 coordinator deterministic review',()=>{const x=d1CoordinatorSetup();expect(reviewCompositeD1Readiness(x.input,x.now)).toEqual(reviewCompositeD1Readiness(x.input,x.now));});
+test('D1 coordinator physical executor disabled',()=>{expect(()=>executeCompositeD1()).toThrow('COMPOSITE_D1_PHYSICAL_EXECUTOR_DISABLED');});
