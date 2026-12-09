@@ -1,0 +1,3 @@
+# D4 shared reservation rehearsal
+
+Uses exclusive file creation and file sync in a private temporary directory. Common lock forge-cluster-55439.lock and authorization-UUID.json namespace across operations. Two contenders, sequential replay and simulated interruption are tested. Lock retention is observed before temporary cleanup; no durable protection across rehearsal runs, directory metadata durability, NTFS ACL verification or legacy ledger migration is claimed. Existing C5 primitive is stage-specific; this rehearsal follows its exclusive-write pattern without calling it. Physical entry point remains disabled. Eight new tests pending.
