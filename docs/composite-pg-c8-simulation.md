@@ -1,0 +1,3 @@
+# C8 synthetic reconciliation
+
+Five closed scenarios exercise quarantined role review, rejection, unknown result, interruption and unsafe login attribute. No SQL or credential operation occurs. Temporary reservation is removed after each rehearsal; no cross-rehearsal replay guarantee. Separate replay and expiry tests exercise persistent records within private test directories. Historical C7 approval is not physical completion evidence. Live inventory, independent trust, cross-stage reservation, actual role reconciliation and credential activation remain blocked. Validation: ESLint and two targeted suites, 45 tests, JSON SHA256. No live operations.

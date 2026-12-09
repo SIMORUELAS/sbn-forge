@@ -194,3 +194,52 @@ test('exclusive C8 reservation permits only one winner', async () => {
     expect(await fs.readdir(dir)).toHaveLength(2);
   } finally { await fs.rm(dir,{recursive:true,force:true}); }
 });
+
+const { simulateCompositeC8RoleCreation } = require('../studio/composite-pg-c8-simulation');
+test.each([
+  ['success','SYNTHETIC_SUCCESS','DECLARED_QUARANTINED',true],
+  ['rejected','RECONCILIATION_REQUIRED','UNVERIFIED',false],
+  ['unknown','RECONCILIATION_REQUIRED','UNVERIFIED',true],
+  ['interrupted','RECONCILIATION_REQUIRED','UNVERIFIED',true],
+  ['unsafeRole','RECONCILIATION_REQUIRED','UNSAFE',true]
+])('simulates %s without activating role', async (scenario,status,roleState,roleMayExist) => {
+  const x=setupC8(); const clock=jest.spyOn(Date,'now').mockReturnValue(x.now);
+  try {
+    const r=await simulateCompositeC8RoleCreation(x.history,x.inventory,x.authorization,scenario);
+    expect(r).toMatchObject({synthetic:true,status,roleState,roleMayExist,roleCreated:false,
+      credentialActivationAuthorized:false,lockRetainedInSimulation:true,authorizationConsumedInSimulation:true,
+      automaticRetryAllowed:false,automaticDropAllowed:false,lockReleaseAllowed:false,certified:false});
+    if (scenario === 'success') { expect(r.roleReviewHash).toMatch(/^[a-f0-9]{64}$/); }
+    else { expect(r.roleReviewHash).toBeNull(); }
+  } finally { clock.mockRestore(); }
+});
+test('rejects unsupported scenario', async () => {
+  const x=setupC8();
+  await expect(simulateCompositeC8RoleCreation(x.history,x.inventory,x.authorization,'__proto__')).rejects.toThrow('COMPOSITE_C8_SCENARIO_INVALID');
+});
+test('simulation rejects existing role before reservation', async () => {
+  const x=setupC8(); x.inventory.roles.push('sbn_forge_composite_runner');
+  const clock=jest.spyOn(Date,'now').mockReturnValue(x.now);
+  try { await expect(simulateCompositeC8RoleCreation(x.history,x.inventory,x.authorization,'success')).rejects.toThrow('COMPOSITE_C8_ADMISSION_BLOCKED'); }
+  finally { clock.mockRestore(); }
+});
+test('consumed C8 authorization survives synthetic lock removal', async () => {
+  const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'forge-c8-replay-')));
+  try {
+    const r={authorizationId:crypto.randomUUID(),reviewHash:'a'.repeat(64),expiresAt:Date.now()+60000};
+    await persistCompositeC8Reservation(dir,r);
+    const record=path.join(dir,'c8-'+r.authorizationId+'.json');
+    const before=await fs.readFile(record,'utf8');
+    await fs.unlink(path.join(dir,'c8-cluster-55439.lock'));
+    await expect(persistCompositeC8Reservation(dir,r)).rejects.toMatchObject({code:'EEXIST'});
+    expect(await fs.readFile(record,'utf8')).toBe(before);
+    expect(await fs.readdir(dir)).toHaveLength(2);
+  } finally { await fs.rm(dir,{recursive:true,force:true}); }
+});
+test('expired C8 reservation retains lock', async () => {
+  const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'forge-c8-expired-')));
+  try {
+    await expect(persistCompositeC8Reservation(dir,{authorizationId:crypto.randomUUID(),reviewHash:'a'.repeat(64),expiresAt:Date.now()-1})).rejects.toThrow('COMPOSITE_C8_RESERVATION_EXPIRED');
+    expect(await fs.readdir(dir)).toEqual(['c8-cluster-55439.lock']);
+  } finally { await fs.rm(dir,{recursive:true,force:true}); }
+});
