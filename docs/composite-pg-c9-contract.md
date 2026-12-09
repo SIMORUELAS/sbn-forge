@@ -1,0 +1,3 @@
+# C9 privilege contract
+
+Fixed transactional SQL descriptors only; marker must already exist and be administrator-owned. Marker creation and validation of its schema/content remain pending. Declared privilege review checks database, schema, marker, role quarantine, ownership, grant options, external access, default ACLs, column writes and unsafe SECURITY DEFINER inventory. Empty arrays are supplied declarations, not proof of complete catalog inspection. PostgreSQL PUBLIC CONNECT on other databases requires separate dedicated-instance administrative review; no automatic external mutation. Live collection, historical binding, signed approval, protected reservation, simulation and final validation pending. No SQL executed. 33 targeted tests pending.
