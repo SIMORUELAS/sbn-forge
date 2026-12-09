@@ -89,3 +89,13 @@ test.each(['completed', 'unknown'])('D5 reconciles persisted evidence for %s wit
     }
   })).rejects.toThrow('COMPOSITE_D4_RECOVERY_RECEIPT_INVALID');
 });
+
+test('D5 rejects an old policy restored on disk when the independent current pin has advanced', async () => {
+  const newPolicy = { ...policy, validUntil: policy.validUntil + 1000 };
+  const currentPin = digest(newPolicy);
+  await fs.writeFile(path.join(trust, 'current-policy.json'), JSON.stringify(newPolicy));
+  await fs.writeFile(path.join(trust, 'current-policy.json'), JSON.stringify(policy));
+  await expect(persistCompositeD5Reservation(ledger, trust, currentPin, request))
+    .rejects.toThrow('COMPOSITE_D4_POLICY_INVALID');
+  expect(await fs.readdir(ledger)).toEqual([]);
+});

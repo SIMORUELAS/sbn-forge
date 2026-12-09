@@ -109,24 +109,33 @@ async function persistCompositeD5Reservation(directory, trustDirectory, pinnedPo
   });
 }
 
+async function readConsumption(file, name) {
+  try {
+    const record = await readRegular(file);
+    validateRecord(record, name);
+    return record;
+  } catch (error) {
+    if (error.code !== 'ENOENT') { throw error; }
+    return null;
+  }
+}
+
 async function reviewCompositeD5PersistedReconciliation(directory, historicalRequest, recovery) {
   await checkDirectory(directory);
   const lockPath = path.join(directory, lockName);
   const lock = await readRegular(lockPath);
   const name = consumptionName(lock?.authorizationId);
   validateRecord(lock, name);
-  let consumption = null;
-  try {
-    consumption = await readRegular(path.join(directory, name));
-    validateRecord(consumption, name);
-  } catch (error) {
-    if (error.code !== 'ENOENT') {throw error;}
-  }
+  const consumptionPath = path.join(directory, name);
+  const consumption = await readConsumption(consumptionPath, name);
   const review = reviewCompositeD4Reconciliation(historicalRequest, {
     ...recovery, lock, consumption, now: Date.now()
   });
   if (digest(await readRegular(lockPath)) !== digest(lock)) {
     throw new Error('COMPOSITE_D5_LOCK_CHANGED');
+  }
+  if (digest(await readConsumption(consumptionPath, name)) !== digest(consumption)) {
+    throw new Error('COMPOSITE_D5_CONSUMPTION_CHANGED');
   }
   return Object.freeze({
     kind: 'studio.composite.pg.d5.persisted-reconciliation', version: 1,

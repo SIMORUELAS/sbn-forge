@@ -38,71 +38,6 @@ function Assert-LocalPath {
     }
 }
 
-function Expand-VerifiedZip {
-    param([string]$Path, [string]$Destination, [string]$ExpectedHash)
-    Assert-LocalPath $Path
-    Add-Type -AssemblyName System.IO.Compression
-    $archiveStream = [IO.File]::Open($Path, 'Open', 'Read', 'Read')
-    try {
-        if ($archiveStream.Length -gt 1GB) { throw 'Package exceeds the review size limit.' }
-        $actual = (Get-FileHash -InputStream $archiveStream -Algorithm SHA256).Hash
-        if ($actual -ine $ExpectedHash) { throw 'Provider SHA-256 mismatch.' }
-        $archiveStream.Position = 0
-        $archive = New-Object IO.Compression.ZipArchive($archiveStream, [IO.Compression.ZipArchiveMode]::Read, $true)
-        try {
-            if ($archive.Entries.Count -lt 1 -or $archive.Entries.Count -gt 20000) { throw 'Unsafe entry count.' }
-            $entries = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-            $paths = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
-            $prefix = $Destination + [IO.Path]::DirectorySeparatorChar
-            $total = 0L
-            $buffer = New-Object byte[] 65536
-            foreach ($entry in $archive.Entries) {
-                $name = $entry.FullName.Replace('\','/')
-                $directory = $name.EndsWith('/')
-                $relative = $name.TrimEnd('/')
-                if (-not $entries.Add($relative)) { throw 'Duplicate ZIP entry.' }
-                $parts = $relative.Split('/')
-                $target = $Destination
-                foreach ($part in $parts) {
-                    if ($part -notmatch '^[a-zA-Z0-9_.+ -]+$' -or $part.EndsWith('.') -or $part.EndsWith(' ') -or
-                        $part -match '^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]) *(\.|$)') {
-                        throw 'Unsafe ZIP path segment.'
-                    }
-                    $target = Join-Path $target $part
-                    if ($paths.ContainsKey($target) -and $paths[$target] -cne $target) { throw 'ZIP path case collision.' }
-                    $paths[$target] = $target
-                }
-                $target = [IO.Path]::GetFullPath($target)
-                if (-not $target.StartsWith($prefix, [StringComparison]::Ordinal) -or $target.Length -gt 240) {
-                    throw 'ZIP destination outside review bounds.'
-                }
-                $total += $entry.Length
-                if ($entry.Length -gt 512MB -or $total -gt 2GB) { throw 'ZIP exceeds extraction limits.' }
-                if ($directory) {
-                    if ($entry.Length -ne 0) { throw 'Invalid ZIP directory.' }
-                    [void][IO.Directory]::CreateDirectory($target)
-                    continue
-                }
-                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
-                $source = $entry.Open()
-                try {
-                    $output = [IO.File]::Open($target, 'CreateNew', 'Write', 'None')
-                    try {
-                        $written = 0L
-                        while (($count = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                            $written += $count
-                            if ($written -gt $entry.Length) { throw 'ZIP entry exceeds declared length.' }
-                            $output.Write($buffer, 0, $count)
-                        }
-                        if ($written -ne $entry.Length) { throw 'Truncated ZIP entry.' }
-                    } finally { $output.Dispose() }
-                } finally { $source.Dispose() }
-            }
-        } finally { $archive.Dispose() }
-        $actual.ToLowerInvariant()
-    } finally { $archiveStream.Dispose() }
-}
-
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -130,28 +65,72 @@ try {
     if (@(Invoke-Checked git @('status','--porcelain')).Count -ne 0) { throw 'Working tree must be clean.' }
     if (-not $ObserveHost) {
         Invoke-Checked npm.cmd @('run','lint')
-        Invoke-Checked npm.cmd @('test','--','--runTestsByPath','tests/studio-composite-pg-d5-persistence.test.js','--json',"--outputFile=$resultsPath")
+        Invoke-Checked npm.cmd @('test','--','--runTestsByPath','tests/studio-composite-pg-d5-persistence.test.js','tests/forge-pg-d5-imports.test.js','--json',"--outputFile=$resultsPath")
         $result = Get-Content -LiteralPath $resultsPath -Raw | ConvertFrom-Json
-        if (-not $result.success -or $result.numPassedTestSuites -ne 1 -or $result.numPassedTests -lt 6 -or
+        if (-not $result.success -or $result.numPassedTestSuites -ne 2 -or $result.numPassedTests -lt 11 -or
             $result.numPassedTests -ne $result.numTotalTests) { throw 'Incomplete D5 test evidence.' }
-        $report.software = [ordered]@{ lintPassed=$true; testsPassed=$result.numPassedTests }
+        $archiveChecks = & (Join-Path $PSScriptRoot 'test-forge-d5-archive.ps1') -EvidenceDirectory $evidence
+        $report.software = [ordered]@{ lintPassed=$true; testsPassed=$result.numPassedTests; archiveChecks=$archiveChecks }
     }
     if ($PSCmdlet.ParameterSetName -eq 'Package') {
-        $stage = Join-Path $evidence 'zip'
-        [void][IO.Directory]::CreateDirectory($stage)
-        $hash = Expand-VerifiedZip $PackagePath $stage $ProviderSha256
-        $bin = if ($PackageRoot) { Join-Path (Join-Path $stage $PackageRoot) 'bin' } else { Join-Path $stage 'bin' }
-        $inventory = & (Join-Path $PSScriptRoot 'forge-pg-d2-library-inventory.ps1') -BinDirectory $bin | ConvertFrom-Json
-        $version = (Get-Item -LiteralPath (Join-Path $bin 'postgres.exe')).VersionInfo
-        if (('{0}.{1}' -f $version.ProductMajorPart,$version.ProductMinorPart) -ne $ExpectedRelease) {
-            throw 'Embedded postgres.exe product version did not match the independently selected release.'
+        Import-Module (Join-Path $PSScriptRoot 'forge-pg-d5-archive.psm1')
+        if (-not ('ForgeD5PathGuard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'forge-pg-d5-path-guard.cs') }
+        Assert-LocalPath $PackagePath
+        $localProfile = [Environment]::GetFolderPath('LocalApplicationData') + '\'
+        if (-not $temp.StartsWith($localProfile, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Package staging requires an operator-controlled LocalApplicationData temp directory.'
         }
-        $report.package = [ordered]@{
-            sha256=$hash; matchedSuppliedChecksum=$true; embeddedRelease=$ExpectedRelease; inventory=$inventory
-            independentProviderProvenanceVerified=$false; dependencyClosureVerified=$false
-        }
-        # Files were created as ordinary files and directories by this script in private staging.
-        Remove-Item -LiteralPath $stage -Recurse -Force
+        $evidenceGuard = [ForgeD5PathGuard]::new($evidence, $true)
+        try {
+            $observedAcl = Get-Acl -LiteralPath $evidence
+            $rules = @($observedAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+            if (-not $observedAcl.AreAccessRulesProtected -or
+                $observedAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value -or
+                $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $identity.User.Value -or
+                $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl' -or
+                $rules[0].InheritanceFlags -ne ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit) -or
+                $rules[0].PropagationFlags -ne 'None' -or $rules[0].IsInherited) {
+                throw 'Unexpected staging ACL.'
+            }
+            $stage = Join-Path $evidence 'zip'
+            [void][IO.Directory]::CreateDirectory($stage)
+            $stageGuard = [ForgeD5PathGuard]::new($stage, $true)
+            try {
+                $sourceGuard = [ForgeD5PathGuard]::new($PackagePath, $false)
+                try {
+                    $hash = Expand-D5VerifiedZip $PackagePath $stage $ProviderSha256
+                } finally { $sourceGuard.Dispose() }
+                $bin = if ($PackageRoot) { Join-Path (Join-Path $stage $PackageRoot) 'bin' } else { Join-Path $stage 'bin' }
+                $binGuard = [ForgeD5PathGuard]::new($bin, $true)
+                try {
+                    $inventoryJson = & (Join-Path $PSScriptRoot 'forge-pg-d2-library-inventory.ps1') -BinDirectory $bin
+                    $inventory = $inventoryJson | ConvertFrom-Json
+                    $versions = @(foreach ($file in $inventory.files) {
+                        if ($file.name -notlike '*.exe') { continue }
+                        $version = (Get-Item -LiteralPath (Join-Path $bin $file.name)).VersionInfo
+                        # PostgreSQL 15 upstream stamps fixed versions as major,0,minor,0.
+                        $release = '{0}.{1}' -f $version.ProductMajorPart,$version.ProductBuildPart
+                        if ($version.ProductVersion -cne $ExpectedRelease -or $release -ne $ExpectedRelease -or
+                            $version.ProductMinorPart -ne 0 -or $version.ProductPrivatePart -ne 0) {
+                            throw "Embedded product version mismatch: $($file.name)."
+                        }
+                        [ordered]@{name=$file.name; release=$release; productVersion=$version.ProductVersion}
+                    })
+                    if ($versions.Count -ne 6) { throw 'Incomplete executable version inventory.' }
+                    $inventoryPath = Join-Path $evidence 'binary-inventory.json'
+                    [IO.File]::WriteAllText($inventoryPath, $inventoryJson)
+                    $dependencies = Invoke-Checked node @(
+                        (Join-Path $PSScriptRoot 'forge-pg-d5-imports.js'), $bin, $inventoryPath
+                    ) | ConvertFrom-Json
+                    $report.package = [ordered]@{
+                        sha256=$hash; matchedSuppliedChecksum=$true; executableVersions=$versions
+                        inventory=$inventory; dependencies=$dependencies
+                        independentProviderProvenanceVerified=$false; dependencyClosureVerified=$false
+                    }
+                } finally { $binGuard.Dispose() }
+            } finally { $stageGuard.Dispose() }
+            Remove-Item -LiteralPath $stage -Recurse -Force
+        } finally { $evidenceGuard.Dispose() }
     }
     if ($ObserveHost) {
         $report.hostObservation = [ordered]@{
