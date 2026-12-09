@@ -1,0 +1,9 @@
+'use strict';
+const {createCompositeD1DatabaseContract,reviewCompositeD1ClosedDatabase,executeCompositeD1Database}=require('../studio/composite-pg-d1-database');
+const now=100000;
+function fixture(){return {contractHash:createCompositeD1DatabaseContract().contractHash,observedAt:now,database:'postgres',sessionUser:'sbn_forge_admin',currentUser:'sbn_forge_admin',revocationCommitted:true,rows:[{datname:'sbn_forge_composite_test',datallowconn:false,owner:'sbn_forge_admin',public_acl:false}]};}
+test('D1 creates closed and revokes from maintenance database before opening',()=>{const c=createCompositeD1DatabaseContract();expect(c.steps.map(s=>s.id)).toEqual(['create-closed','revoke-public','verify-closed','open-after-commit','create-schema']);expect(c.steps[0].sql).toContain('ALLOW_CONNECTIONS false');expect(c.steps[1].database).toBe('postgres');expect(c.verifyCommittedAclBeforeOpen).toBe(true);});
+test('D1 declared closed database is not physical authorization',()=>{expect(reviewCompositeD1ClosedDatabase(fixture(),now)).toMatchObject({declaredClosedStateMatched:true,connectionOpeningAuthorized:false,certified:false});});
+test.each([['datallowconn',true],['public_acl',true],['owner','postgres'],['datname','sbn_portal_test']])('D1 rejects unsafe row %s',(key,value)=>{const x=fixture();x.rows[0][key]=value;expect(()=>reviewCompositeD1ClosedDatabase(x,now)).toThrow('COMPOSITE_D1_CLOSED_DATABASE_UNSAFE');});
+test.each([['revocationCommitted',false],['database','sbn_portal_test'],['sessionUser','postgres'],['currentUser','postgres'],['observedAt',0],['contractHash','bad'],['rows',[]]])('D1 rejects invalid evidence %s',(key,value)=>{const x=fixture();x[key]=value;expect(()=>reviewCompositeD1ClosedDatabase(x,now)).toThrow('COMPOSITE_D1_CLOSED_DATABASE_INVALID');});
+test('D1 executor blocked',()=>{expect(()=>executeCompositeD1Database()).toThrow('COMPOSITE_D1_PHYSICAL_EXECUTOR_DISABLED');});
