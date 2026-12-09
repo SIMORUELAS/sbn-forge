@@ -176,3 +176,47 @@ test('expired reservation retains lock without consumption', async () => {
     expect(await fs.readdir(dir)).toEqual(['c7-cluster-55439.lock']);
   } finally { await fs.rm(dir,{recursive:true,force:true}); }
 });
+
+const { simulateCompositeC7Provisioning } = require('../studio/composite-pg-c7-simulation');
+test.each([
+  ['success','SYNTHETIC_SUCCESS','ACKNOWLEDGED','COMMITTED',true],
+  ['creationFailure','RECONCILIATION_REQUIRED','REJECTED','NOT_STARTED',false],
+  ['creationUnknown','RECONCILIATION_REQUIRED','UNKNOWN','NOT_STARTED',true],
+  ['schemaFailure','RECONCILIATION_REQUIRED','ACKNOWLEDGED','ROLLED_BACK',true],
+  ['schemaUnknown','RECONCILIATION_REQUIRED','ACKNOWLEDGED','UNKNOWN',true],
+  ['interruption','RECONCILIATION_REQUIRED','ACKNOWLEDGED','NOT_STARTED',true]
+])('simulates %s without database mutation', async (scenario,status,creation,configuration,mayExist) => {
+  const x = setupC7();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(x.now);
+  try {
+    const r = await simulateCompositeC7Provisioning(x.c,x.options,x.native,x.inventory,x.authorization,scenario);
+    expect(r).toMatchObject({ status, creation, configuration, databaseMayExist: mayExist,
+      synthetic: true, lockRetainedInSimulation: true, authorizationConsumedInSimulation: true,
+      automaticRetryAllowed: false, automaticDropAllowed: false, lockReleaseAllowed: false,
+      provisioningAuthorized: false, databaseModified: false, certified: false });
+    expect(r.reviewHash).toMatch(/^[a-f0-9]{64}$/);
+  } finally { clock.mockRestore(); }
+});
+test('rejects arbitrary simulation scenario', async () => {
+  const x = setupC7();
+  await expect(simulateCompositeC7Provisioning(x.c,x.options,x.native,x.inventory,x.authorization,'__proto__')).rejects.toThrow('COMPOSITE_C7_SCENARIO_INVALID');
+});
+test('simulation rejects substituted inventory before reservation', async () => {
+  const x = setupC7(); x.inventory.databases.push('sbn_forge_composite_test');
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(x.now);
+  try { await expect(simulateCompositeC7Provisioning(x.c,x.options,x.native,x.inventory,x.authorization,'success')).rejects.toThrow('COMPOSITE_C7_ADMISSION_BLOCKED'); }
+  finally { clock.mockRestore(); }
+});
+test('consumed authorization cannot be reused even after synthetic lock removal', async () => {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'forge-c7-replay-')));
+  try {
+    const r = { authorizationId: crypto.randomUUID(), reviewHash: 'a'.repeat(64), expiresAt: Date.now()+60000 };
+    await persistCompositeC7Reservation(dir,r);
+    const record = path.join(dir,'c7-'+r.authorizationId+'.json');
+    const before = await fs.readFile(record,'utf8');
+    await fs.unlink(path.join(dir,'c7-cluster-55439.lock'));
+    await expect(persistCompositeC7Reservation(dir,r)).rejects.toMatchObject({code:'EEXIST'});
+    expect(await fs.readFile(record,'utf8')).toBe(before);
+    expect(await fs.readdir(dir)).toHaveLength(2);
+  } finally { await fs.rm(dir,{recursive:true,force:true}); }
+});
