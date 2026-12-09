@@ -1,0 +1,3 @@
+# C7 approval and reservation
+
+Ed25519 approval binds the recomputed C6/C7 plan and inventory, UUID, signer and expiry. Separate C7 purpose and current supplied signer policy. Exclusive C7 lock and consumption file use wx and file sync; failures retain lock. This primitive is not an authorization boundary; tests use private temporary directories. The C7 lock is not a cross-stage lock and does not exclude external SQL clients. Independent protected ACL, shared cross-stage reservation, directory durability and reconciliation remain required. Physical executor always refuses. Thirteen targeted tests pending. No live SQL.
