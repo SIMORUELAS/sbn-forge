@@ -1,0 +1,3 @@
+# D2 consolidated software review
+
+Recomputes distribution, security and library reviews. Requires declared access inventory of every ancestor directory and each reviewed binary/DLL for one runner SID, rejects reparse points, mismatched coverage, and reports mutation/ownership blockers. This is not native effective access verification. Other principals, token privileges, dependency closure, independent publisher and policy trust, package extraction and pre-execution reinspection remain required. Physical executor disabled. 20 new tests, 58 total D2 tests expected. Validation checks native script syntax only, not actual Windows inspection. No SQL or installation.

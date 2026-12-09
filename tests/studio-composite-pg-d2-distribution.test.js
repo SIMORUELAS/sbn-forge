@@ -53,3 +53,18 @@ test('D2 blocks unpinned publisher',()=>{const x=librarySetup();x.libraries.file
 test.each(['missing','duplicate','unexpected'])('D2 rejects %s library coverage',mode=>{const x=librarySetup();if(mode==='missing'){x.libraries.files.pop();}else if(mode==='duplicate'){x.libraries.files.push({...x.libraries.files[0]});}else{x.libraries.files.push({...x.libraries.files[0],name:'unexpected.dll'});}expect(()=>libraryReview(x)).toThrow('COMPOSITE_D2_LIBRARY_MISMATCH');});
 test.each([['machine','I386'],['sha256','bad'],['bytes',0],['reparsePoint',true],['regularFile',false]])('D2 rejects library mismatch %s',(field,value)=>{const x=librarySetup();x.libraries.files.at(-1)[field]=value;expect(()=>libraryReview(x)).toThrow('COMPOSITE_D2_LIBRARY_MISMATCH');});
 test('D2 rejects unbound library observation',()=>{const x=librarySetup();x.libraries.securityReviewHash='bad';expect(()=>libraryReview(x)).toThrow('COMPOSITE_D2_LIBRARY_INVALID');});
+
+const {reviewCompositeD2Readiness,executeCompositeD2}=require('../studio/composite-pg-d2-readiness');
+function readinessSetup(){
+ const x=librarySetup(),accountSid='S-1-5-21-1-2-3-1001';
+ const bin=x.input.inventory.binDirectory;
+ const entries=['C:\\','C:\\PostgreSQL','C:\\PostgreSQL\\15',bin,...x.libraries.files.map(f=>bin+'\\'+f.name)].map((path,i)=>({path,isDirectory:i<4,reparsePoint:false,accountSid,ownerSid:'S-1-5-18',grantedMask:0x120089}));
+ return {...x,access:{libraryReviewHash:libraryReview(x).reviewHash,observedAt:now,accountSid,entries}};
+}
+const readinessReview=x=>reviewCompositeD2Readiness(x.input,x.observation,x.policy,x.libraries,x.access,now);
+test('D2 readiness retains independent blockers even with declared matches',()=>{expect(readinessReview(readinessSetup())).toMatchObject({declaredReviewsMatched:true,effectiveAccessVerified:false,physicalCertification:false,executable:false});});
+test.each([2,4,16,64,256,65536,262144,524288,0x40000000,0x10000000])('D2 detects mutation mask %s',mask=>{const x=readinessSetup();x.access.entries[0].grantedMask=mask;expect(readinessReview(x).declaredReviewsMatched).toBe(false);});
+test('D2 detects runner ownership',()=>{const x=readinessSetup();x.access.entries[0].ownerSid=x.access.accountSid;expect(readinessReview(x).declaredReviewsMatched).toBe(false);});
+test.each(['missing','duplicate','reparse','wrongType','wrongSid','wrongHash'])('D2 rejects unsafe access inventory %s',mode=>{const x=readinessSetup();if(mode==='missing'){x.access.entries.pop();}else if(mode==='duplicate'){x.access.entries[1]={...x.access.entries[0]};}else if(mode==='reparse'){x.access.entries[0].reparsePoint=true;}else if(mode==='wrongType'){x.access.entries[0].isDirectory=false;}else if(mode==='wrongSid'){x.access.entries[0].accountSid='S-1-5-18';}else{x.access.libraryReviewHash='bad';}expect(()=>readinessReview(x)).toThrow('COMPOSITE_D2_ACCESS_INVALID');});
+test('D2 readiness preserves publisher blocker',()=>{const x=readinessSetup();x.libraries.files[0].signatureStatus='NotSigned';x.access.libraryReviewHash=libraryReview(x).reviewHash;expect(readinessReview(x).blockers).toContain('PUBLISHER_SIGNATURE_REVIEW_REQUIRED:postgres.exe');});
+test('D2 physical execution disabled',()=>{expect(()=>executeCompositeD2()).toThrow('COMPOSITE_D2_PHYSICAL_EXECUTOR_DISABLED');});
