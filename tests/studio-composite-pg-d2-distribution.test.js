@@ -1,0 +1,24 @@
+'use strict';
+const crypto=require('node:crypto');
+const {reviewCompositeBinaryReference}=require('../studio/composite-pg-binary-reference-review');
+const {reviewCompositeC5Provenance}=require('../studio/composite-pg-c5-provenance-review');
+const {reviewCompositeD2Distribution}=require('../studio/composite-pg-d2-distribution');
+const digest=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const now=100000;
+function setup(){
+ const binaries=['postgres.exe','initdb.exe','pg_ctl.exe','pg_controldata.exe','psql.exe','pg_isready.exe'].map(name=>({name,sha256:digest(name),bytes:100}));
+ const inventory={binDirectory:'C:\\PostgreSQL\\15\\bin',binaries};
+ const reference={...inventory,release:'15.1',packageSha256:'a'.repeat(64)};
+ const binary=reviewCompositeBinaryReference({inventory,reference});
+ const extractedFiles=binaries.map(b=>({...b,machine:'AMD64',regularFile:true,reparsePoint:false}));
+ const manifest={version:1,purpose:'forge-c5-postgresql-reference',binaryReviewHash:binary.reviewHash,packageSha256:reference.packageSha256,packageBytes:1000,release:reference.release,securityReviewHash:'b'.repeat(64),extractionEvidenceHash:digest(extractedFiles),issuedAt:now-1,expiresAt:now+1000};
+ const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519');
+ const input={inventory,reference,packageEvidence:{sha256:reference.packageSha256,bytes:1000},manifest,publicKey:publicKey.export({type:'spki',format:'pem'}),pinnedFingerprint:crypto.createHash('sha256').update(publicKey.export({type:'spki',format:'der'})).digest('hex'),signature:crypto.sign(null,Buffer.from(JSON.stringify(manifest)),privateKey).toString('base64')};
+ const observation={binaryReviewHash:binary.reviewHash,provenanceReviewHash:reviewCompositeC5Provenance({...input,now}).reviewHash,observedAt:now,packageSha256:reference.packageSha256,release:reference.release,extractedFiles};
+ return {input,observation,privateKey};
+}
+const review=x=>reviewCompositeD2Distribution(x.input,x.observation,now);
+test('D2 declared distribution matches without physical certification',()=>{expect(review(setup())).toMatchObject({declaredExtractionMatched:true,packageAuthenticityVerified:false,physicalExtractionVerified:false,certified:false});});
+test.each(['binaryReviewHash','provenanceReviewHash','packageSha256','release','observedAt'])('D2 rejects altered observation %s',field=>{const x=setup();x.observation[field]='bad';expect(()=>review(x)).toThrow('COMPOSITE_D2_DISTRIBUTION_INVALID');});
+test.each([['machine','I386'],['regularFile',false],['reparsePoint',true],['bytes',101],['sha256','bad'],['name','other.exe']])('D2 rejects signed extraction mismatch %s',(field,value)=>{const x=setup();x.observation.extractedFiles[0][field]=value;x.input.manifest.extractionEvidenceHash=digest(x.observation.extractedFiles);x.input.signature=crypto.sign(null,Buffer.from(JSON.stringify(x.input.manifest)),x.privateKey).toString('base64');x.observation.provenanceReviewHash=reviewCompositeC5Provenance({...x.input,now}).reviewHash;expect(()=>review(x)).toThrow('COMPOSITE_D2_EXTRACTION_MISMATCH');});
+test('D2 rejects unsigned extraction change',()=>{const x=setup();x.observation.extractedFiles[0].bytes++;expect(()=>review(x)).toThrow('COMPOSITE_D2_DISTRIBUTION_INVALID');});
