@@ -1,0 +1,3 @@
+# C7 provisioning plan
+
+Fixed SQL descriptors only. CREATE DATABASE must run outside a transaction; subsequent database-local statements require a separate connection and transaction. No IF NOT EXISTS, DROP, automatic retry or adoption. Inventory is declared, not collected or independently certified. C6 native review is recomputed before plan review; physical execution remains disabled. Partial creation requires manual reconciliation. C8/C9 role and privilege work remains separate. Twelve targeted tests pending; integrated C6-to-C7 admission tests and signed approval/reservation still pending.
