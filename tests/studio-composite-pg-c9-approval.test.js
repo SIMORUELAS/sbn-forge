@@ -202,3 +202,25 @@ test('rejects unsafe matrix',()=>{const x=setupC9();x.extended.results[0].rows[0
 test('rejects invalid historical signature',()=>{const x=setupC9();x.history.authorization.approval.expiresAt+=1;expect(()=>reviewC9(x)).toThrow('COMPOSITE_C8_SIGNATURE_INVALID');});
 test('physical execution blocked',async()=>{const x=setupC9();const clock=jest.spyOn(Date,'now').mockReturnValue(x.now);try{await expect(executeCompositeC9Privileges(x.history,x.base,x.extended,x.authorization)).rejects.toThrow('COMPOSITE_C9_PHYSICAL_EXECUTOR_DISABLED');}finally{clock.mockRestore();}});
 test('exclusive reservation',async()=>{const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'forge-c9-')));try{const r={authorizationId:crypto.randomUUID(),reviewHash:'a'.repeat(64),expiresAt:Date.now()+60000};const results=await Promise.allSettled([persistCompositeC9Reservation(dir,r),persistCompositeC9Reservation(dir,r)]);expect(results.filter(v=>v.status==='fulfilled')).toHaveLength(1);expect(await fs.readdir(dir)).toHaveLength(2);}finally{await fs.rm(dir,{recursive:true,force:true});}});
+
+const {simulateCompositeC9Review}=require('../studio/composite-pg-c9-simulation');
+test.each(['success','rejected','unknown','interrupted','unsafePrivileges'])('synthetic review %s',async scenario=>{
+ const x=setupC9(),clock=jest.spyOn(Date,'now').mockReturnValue(x.now);
+ try{
+   const r=await simulateCompositeC9Review(x.history,x.base,x.extended,x.authorization,scenario);
+   expect(r).toMatchObject({synthetic:true,status:scenario==='success'?'SYNTHETIC_SUCCESS':'RECONCILIATION_REQUIRED',
+     lockRetainedInSimulation:true,authorizationConsumedInSimulation:true,automaticRetryAllowed:false,
+     lockReleaseAllowed:false,effectivePrivilegesVerified:false,credentialActivationAuthorized:false,privilegesModified:false});
+ }finally{clock.mockRestore();}
+});
+test('rejects unknown simulation scenario',async()=>{
+ const x=setupC9();
+ await expect(simulateCompositeC9Review(x.history,x.base,x.extended,x.authorization,'other')).rejects.toThrow('COMPOSITE_C9_SCENARIO_INVALID');
+});
+test('expired reservation retains lock',async()=>{
+ const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'forge-c9-expired-')));
+ try{
+   await expect(persistCompositeC9Reservation(dir,{authorizationId:crypto.randomUUID(),reviewHash:'a'.repeat(64),expiresAt:Date.now()-1})).rejects.toThrow('COMPOSITE_C9_RESERVATION_EXPIRED');
+   expect(await fs.readdir(dir)).toEqual(['c9-cluster-55439.lock']);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});
