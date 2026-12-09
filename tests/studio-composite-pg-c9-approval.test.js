@@ -278,3 +278,20 @@ test('C10 cannot bypass existing execution gate',()=>{
  expect(()=>executeCompositeC10(c10Input(x),x.now)).toThrow('COMPOSITE_FIXTURE_INDEPENDENT_AUTHORIZATION_REQUIRED');
 });
 test('C10 rejects missing input',()=>{expect(()=>reviewCompositeC10Readiness(null)).toThrow('COMPOSITE_C10_INPUT_INVALID');});
+
+const {reviewCompositeC10CredentialApproval,activateCompositeC10Credential}=require('../studio/composite-pg-c10-credential-approval');
+function credentialSetup(){
+ const x=markerSetup(),input=c10Input(x),plan=reviewCompositeC10Readiness(input,x.now);
+ const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519');
+ const fingerprint=crypto.createHash('sha256').update(publicKey.export({type:'spki',format:'der'})).digest('hex');
+ const approval={version:1,purpose:'forge-c10-credential-review-v1',authorizationId:crypto.randomUUID(),planHash:plan.reviewHash,signerId:'credential-admin',issuedAt:x.now,expiresAt:x.now+1000};
+ const signer={id:approval.signerId,purpose:approval.purpose,enabled:true,revoked:false,validFrom:x.now-1,validUntil:x.now+2000,fingerprint,publicKey:publicKey.export({type:'spki',format:'pem'})};
+ return {input,now:x.now,authorization:{approval,signature:crypto.sign(null,Buffer.from(JSON.stringify(approval)),privateKey).toString('base64'),trustPolicy:{version:1,signers:[signer]},pinnedFingerprint:fingerprint}};
+}
+const credentialReview=x=>reviewCompositeC10CredentialApproval(x.input,x.authorization,x.now);
+test('C10 credential review signature does not activate login',()=>{expect(credentialReview(credentialSetup())).toMatchObject({signatureVerified:true,credentialActivationAuthorized:false,independentTrustAnchorVerified:false,authorizationConsumed:false});});
+test.each(['purpose','planHash','authorizationId','expiresAt'])('C10 rejects altered approval %s',field=>{const x=credentialSetup();x.authorization.approval[field]='bad';expect(()=>credentialReview(x)).toThrow('COMPOSITE_C10_APPROVAL_INVALID');});
+test('C10 rejects revoked credential signer',()=>{const x=credentialSetup();x.authorization.trustPolicy.signers[0].revoked=true;expect(()=>credentialReview(x)).toThrow('COMPOSITE_C10_SIGNER_UNTRUSTED');});
+test('C10 rejects incorrect signer pin',()=>{const x=credentialSetup();x.authorization.pinnedFingerprint='b'.repeat(64);expect(()=>credentialReview(x)).toThrow('COMPOSITE_C10_SIGNATURE_INVALID');});
+test('C10 rejects expired credential approval',()=>{const x=credentialSetup();x.now+=1000;expect(()=>credentialReview(x)).toThrow('COMPOSITE_C10_APPROVAL_INVALID');});
+test('C10 physical credential activation remains disabled',()=>{const x=credentialSetup();expect(()=>activateCompositeC10Credential(x.input,x.authorization,x.now)).toThrow('COMPOSITE_C10_CREDENTIAL_ACTIVATION_DISABLED');});
