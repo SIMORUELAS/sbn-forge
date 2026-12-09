@@ -1,0 +1,3 @@
+# D5 administrative observation
+
+Read-only elevated Windows PowerShell 5.1 x64 collector. Reuses administrative inventory; observes direct local group membership by SID, directory owner, ACL protection, explicit/inherited ACEs and inheritance/propagation flags. Rechecks inventory at end. Absent account and directories are valid observations, not readiness. Does not create or enable account, change ACL, inspect live runner token, prove nested group expansion or prevent concurrent ACL substitution. Existing C5 quarantine creator and native access probe remain separate and must not run until authorized. Physical inventory and administrative observation must be reviewed before preparation.
