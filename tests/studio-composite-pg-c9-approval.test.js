@@ -295,3 +295,15 @@ test('C10 rejects revoked credential signer',()=>{const x=credentialSetup();x.au
 test('C10 rejects incorrect signer pin',()=>{const x=credentialSetup();x.authorization.pinnedFingerprint='b'.repeat(64);expect(()=>credentialReview(x)).toThrow('COMPOSITE_C10_SIGNATURE_INVALID');});
 test('C10 rejects expired credential approval',()=>{const x=credentialSetup();x.now+=1000;expect(()=>credentialReview(x)).toThrow('COMPOSITE_C10_APPROVAL_INVALID');});
 test('C10 physical credential activation remains disabled',()=>{const x=credentialSetup();expect(()=>activateCompositeC10Credential(x.input,x.authorization,x.now)).toThrow('COMPOSITE_C10_CREDENTIAL_ACTIVATION_DISABLED');});
+
+const {createCompositeC10ConnectionContract,reviewCompositeC10Connection,executeCompositeC10Connection}=require('../studio/composite-pg-c10-connection');
+function connectionSetup(){
+ const x=credentialSetup(),c=createCompositeC10ConnectionContract();
+ return {...x,observation:{contractHash:c.contractHash,approvalReviewHash:credentialReview(x).reviewHash,observedAt:x.now,
+ address:c.host,port:c.port,database_name:c.database,role_name:c.role,session_role:c.role,server_version:150002,in_recovery:false,
+ systemIdentifier:x.input.base.results.find(r=>r.id==='identity').rows[0].system_identifier}};
+}
+const connectionReview=x=>reviewCompositeC10Connection(x.input,x.authorization,x.observation,x.now);
+test('C10 declared connection matches but is not live proof',()=>{expect(connectionReview(connectionSetup())).toMatchObject({declaredConnectionMatched:true,liveConnectionVerified:false,fixtureExecutionAuthorized:false});});
+test.each([['address','localhost'],['port',5432],['database_name','sbn_portal_test'],['role_name','postgres'],['session_role','postgres'],['server_version',160000],['in_recovery',true],['systemIdentifier','1'],['approvalReviewHash','bad'],['contractHash','bad'],['observedAt',0]])('C10 rejects connection mismatch %s',(field,value)=>{const x=connectionSetup();x.observation[field]=value;expect(()=>connectionReview(x)).toThrow('COMPOSITE_C10_CONNECTION_MISMATCH');});
+test('C10 connection executor remains blocked',()=>{expect(()=>executeCompositeC10Connection()).toThrow('COMPOSITE_FIXTURE_INDEPENDENT_AUTHORIZATION_REQUIRED');});
