@@ -56,4 +56,4 @@ function reviewCompositeD4Authorization({policy, pinnedPolicyHash, approval, sig
     replayProtectionVerified:false,executable:false,physicalOperationAuthorized:false,certified:false};
   return Object.freeze({...report,reviewHash:digest(report)});
 }
-module.exports = {reviewCompositeD4Authorization};
+module.exports = {reviewCompositeD4Authorization, operations};
