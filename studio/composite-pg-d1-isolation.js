@@ -22,11 +22,12 @@ function reviewCompositeD1Isolation(base,extended,marker,observation,now=Date.no
  !c.queries.every((q,i)=>observation.results[i]?.id===q.id&&Array.isArray(observation.results[i].rows))){fail();}
  const rows=Object.fromEntries(observation.results.map(r=>[r.id,r.rows]));
  const databases=base.results.find(r=>r.id==='databases').rows;
- const expected=new Map(databases.map(r=>[r.oid,r.datname]));
+ const expected=new Map(databases.map(r=>[r.oid,r]));
  const blockers=[...prior.blockers];
  for(const r of rows.databases){
- if(!r||!expected.has(r.oid)||expected.get(r.oid)!==r.datname||
+ if(!r||!expected.has(r.oid)||expected.get(r.oid).datname!==r.datname||
  !['datallowconn','connect','create','temporary'].every(k=>typeof r[k]==='boolean')){fail();}
+ if(!['datallowconn','connect','create','temporary'].every(k=>r[k]===expected.get(r.oid)[k])){blockers.push('DATABASE_SNAPSHOT_MISMATCH');}
  expected.delete(r.oid);
  if(r.datname==='sbn_forge_composite_test'){
  if(!r.datallowconn||!r.connect||r.create||r.temporary){blockers.push('TARGET_DATABASE_PRIVILEGES');}

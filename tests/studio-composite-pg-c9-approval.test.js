@@ -336,6 +336,10 @@ test('D1 rejects tampered historical chain',()=>{const x=rehearsalSetup();x.outc
 const {createCompositeD1IsolationContract,reviewCompositeD1Isolation}=require('../studio/composite-pg-d1-isolation');
 function isolationSetup(){
  const x=markerSetup(),c=createCompositeD1IsolationContract();
+ x.base.results.find(r=>r.id==='databases').rows.push({oid:6,datname:'postgres',owner:'sbn_forge_admin',datallowconn:true,connect:false,create:false,temporary:false});
+ x.extended.results.find(r=>r.id==='databaseGrantOptions').rows.push(...['CONNECT','CREATE','TEMPORARY'].map(privilege=>({oid:6,privilege,grantable:false})));
+ x.extended.baseEvidenceHash=crypto.createHash('sha256').update(JSON.stringify(x.base)).digest('hex');
+ x.observation.extendedReviewHash=reviewCompositeC9ExtendedCatalog(x.base,x.extended,x.now).reviewHash;
  const databases=x.base.results.find(r=>r.id==='databases').rows.map(r=>({oid:r.oid,datname:r.datname,datallowconn:true,connect:r.datname==='sbn_forge_composite_test',create:false,temporary:false}));
  const isolation={contractHash:c.contractHash,markerReviewHash:reviewCompositeC9Marker(x.base,x.extended,x.observation,x.now).reviewHash,observedAt:x.base.observedAt,results:[
  {id:'databases',rows:databases},{id:'constraints',rows:[{contype:'p',convalidated:true,condeferrable:false,condeferred:false,conkey:[1,2]}]},{id:'triggers',rows:[]},{id:'rules',rows:[]}]};
@@ -345,6 +349,6 @@ const isolationReview=x=>reviewCompositeD1Isolation(x.base,x.extended,x.observat
 test('D1 isolation review never certifies physical constraints',()=>{expect(isolationReview(isolationSetup())).toMatchObject({declaredIsolationMatched:true,markerConstraintsVerified:false,effectivePrivilegesVerified:false,executable:false});});
 test.each(['connect','create','temporary'])('D1 blocks external database %s',field=>{const x=isolationSetup();const r=x.isolation.results[0].rows.find(v=>v.datname!=='sbn_forge_composite_test');if(r){r[field]=true;}else{throw new Error('Missing external fixture');}expect(isolationReview(x).blockers).toContain('EXTERNAL_DATABASE_PRIVILEGES');});
 test('D1 rejects incomplete database inventory',()=>{const x=isolationSetup();x.isolation.results[0].rows.pop();expect(()=>isolationReview(x)).toThrow('COMPOSITE_D1_ISOLATION_INVALID');});
-test.each([[2,1],[1],[1,3]])('D1 blocks wrong primary key %j',(...keys)=>{const x=isolationSetup();x.isolation.results[1].rows[0].conkey=keys;expect(isolationReview(x).blockers).toContain('MARKER_PRIMARY_KEY_INVALID');});
+test.each([[[2,1]],[[1]],[[1,3]]])('D1 blocks wrong primary key %j',keys=>{const x=isolationSetup();x.isolation.results[1].rows[0].conkey=keys;expect(isolationReview(x).blockers).toContain('MARKER_PRIMARY_KEY_INVALID');});
 test.each([2,3])('D1 blocks unexpected marker behavior %s',index=>{const x=isolationSetup();x.isolation.results[index].rows.push({name:'unexpected'});expect(isolationReview(x).blockers).toContain('MARKER_BEHAVIOR_UNEXPECTED');});
 test('D1 rejects unbound marker review',()=>{const x=isolationSetup();x.isolation.markerReviewHash='bad';expect(()=>isolationReview(x)).toThrow('COMPOSITE_D1_ISOLATION_INVALID');});
