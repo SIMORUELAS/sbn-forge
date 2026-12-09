@@ -1,0 +1,3 @@
+# C10 consolidated software candidate
+
+63 new tests (50 in affected C9 approval suite, 13 shared reservation); 28 previous C9 approval tests expected to be recertified only if present. Consolidation recomputes the chain and never certifies itself. Physical blockers include legacy ledger migration, independent identity/trust, cross-database privileges, marker constraints, C7 default PUBLIC CONNECT exposure before revocation, credential activation and live transaction/HTTP. No physical execution or cleanup. Historical outcome review after authorization expiry is not implemented; expired evidence must remain unresolved, not treated as successful. Local validation pending.

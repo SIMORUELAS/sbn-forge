@@ -320,3 +320,10 @@ test.each([['rollbackConfirmed',false],['emptySchemaAfterRollback',false],['synt
 test.each(['crudPassed','tenantRejected','foreignKeyConflicts','missingJwtRejected','unauthorizedRejected','deniedQueries'])('C10 reconciles HTTP mismatch %s',field=>{const x=rehearsalSetup();x.outcome.httpEvidence[field]=-1;expect(rehearsalReview(x).status).toBe('RECONCILIATION_REQUIRED');});
 test('C10 rejects unbound outcome',()=>{const x=rehearsalSetup();x.outcome.connectionReviewHash='bad';expect(()=>rehearsalReview(x)).toThrow('COMPOSITE_C10_REHEARSAL_INVALID');});
 test('C10 physical rehearsal blocked',()=>{expect(()=>executeCompositeC10Rehearsal()).toThrow('COMPOSITE_FIXTURE_INDEPENDENT_AUTHORIZATION_REQUIRED');});
+
+const {consolidateCompositeC10Evidence}=require('../studio/composite-pg-c10-consolidation');
+const consolidate=x=>consolidateCompositeC10Evidence(x.input,x.authorization,x.observation,x.outcome,x.now);
+test('C10 consolidation deterministic and non authorizing',()=>{const x=rehearsalSetup();const r=consolidate(x);expect(r).toEqual(consolidate(x));expect(r).toMatchObject({status:'DECLARED_REVIEW_COMPLETE',physicalCertification:false,softwareCertification:false,certified:false});expect(r.blockers).toHaveLength(8);});
+test.each(['failed','unknown','interrupted'])('C10 consolidation retains reconciliation for %s',status=>{const x=rehearsalSetup();x.outcome.status=status;expect(consolidate(x)).toMatchObject({status:'RECONCILIATION_REQUIRED',automaticRetryAllowed:false,lockReleaseAllowed:false,automaticCleanupAllowed:false});});
+test('C10 consolidation binds outcome changes',()=>{const x=rehearsalSetup(),before=consolidate(x);x.outcome.rollbackConfirmed=false;expect(consolidate(x).evidenceHash).not.toBe(before.evidenceHash);});
+test('C10 consolidation rejects tampered connection',()=>{const x=rehearsalSetup();x.observation.port=5432;expect(()=>consolidate(x)).toThrow('COMPOSITE_C10_CONNECTION_MISMATCH');});
