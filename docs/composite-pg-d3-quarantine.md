@@ -1,0 +1,3 @@
+# D3 quarantine identity and ACL review
+
+Reuses D3 environment and C5 quarantine design. Requires declared local disabled SBNForgePgTest account, SID, direct group allowlist (Users only or empty), and exact protected administrator/SYSTEM full-control ACL declarations for all ten directories. No runner access at quarantine stage. Does not establish actual SID provenance, nested groups, token privileges, ACE inheritance flags, effective access or evidence authenticity. Existing C5 creation script does not produce the required preparation evidence; later reconciliation must address this before physical use. Sixteen synthetic tests pending. No account creation or activation authorized.
