@@ -1,0 +1,3 @@
+# D4 common authorization review
+
+Common operation namespace for the dedicated cluster 55439. Builds on earlier Ed25519 approval patterns; does not replace legacy gates. Pins the complete declared trust policy hash, checks unique signer IDs and keys, validity, revocation, operation scope, UUIDv4, state hash and 15-minute maximum approval lifetime. Caller-provided policy pin and expected state are not independent trust or fresh physical inspection. Policy rollback prevention, protected current policy loading, durable reservation and reconciliation remain pending. No physical execution authorized. Sixteen synthetic tests pending.
