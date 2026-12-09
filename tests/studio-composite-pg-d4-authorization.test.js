@@ -55,3 +55,15 @@ test('D4 rejects stale recovery observation',()=>{const x=recoverySetup();x.obse
 test('D4 rejects tampered recovery signature',()=>{const x=recoverySetup();x.receipt.payload.expiresAt--;expect(()=>reviewCompositeD4Recovery(x)).toThrow('COMPOSITE_D4_RECOVERY_SIGNATURE_INVALID');});
 test('D4 rejects wrong recovery pin',()=>{const x=recoverySetup();x.trust.pinnedFingerprint='a'.repeat(64);expect(()=>reviewCompositeD4Recovery(x)).toThrow('COMPOSITE_D4_RECOVERY_SIGNATURE_INVALID');});
 test('D4 physical release disabled',()=>{expect(()=>releaseCompositeD4Physical()).toThrow('COMPOSITE_D4_PHYSICAL_RELEASE_DISABLED');});
+
+const {reviewCompositeD4Admission,reviewCompositeD4Reconciliation,executeCompositeD4}=require('../studio/composite-pg-d4-coordinator');
+function admissionSetup(){
+ const request=setup();
+ return {request,inventory:{resource:'forge-cluster-55439',reviewHash:reviewCompositeD4Authorization(request).reviewHash,observedAt:request.now,entries:[]}};
+}
+test('D4 coordinator empty inventory is nonauthorizing',()=>{const x=admissionSetup();expect(reviewCompositeD4Admission(x.request,x.inventory)).toMatchObject({declaredAdmissionMatched:true,reservationAcquired:false,authorizationConsumed:false,physicalOperationAuthorized:false});});
+test.each(['forge-cluster-55439.lock','c5-cluster-55439.lock','unexpected.json'])('D4 coordinator blocks existing entry %s',name=>{const x=admissionSetup();x.inventory.entries.push(name);expect(reviewCompositeD4Admission(x.request,x.inventory).declaredAdmissionMatched).toBe(false);});
+test('D4 coordinator blocks consumed UUID',()=>{const x=admissionSetup();x.inventory.entries.push('authorization-'+x.request.approval.authorizationId+'.json');expect(reviewCompositeD4Admission(x.request,x.inventory).blockers).toContain('ALREADY_CONSUMED');});
+test.each([['reviewHash','bad'],['observedAt',39999],['entries',['duplicate','duplicate']]])('D4 coordinator rejects invalid inventory %s',(field,value)=>{const x=admissionSetup();x.inventory[field]=value;expect(()=>reviewCompositeD4Admission(x.request,x.inventory)).toThrow('COMPOSITE_D4_INVENTORY_INVALID');});
+test('D4 coordinator rejects unrelated recovery',()=>{expect(()=>reviewCompositeD4Reconciliation(setup(),recoverySetup())).toThrow('COMPOSITE_D4_RECONCILIATION_MISMATCH');});
+test('D4 coordinator physical execution disabled',()=>{expect(()=>executeCompositeD4()).toThrow('COMPOSITE_D4_PHYSICAL_EXECUTOR_DISABLED');});
