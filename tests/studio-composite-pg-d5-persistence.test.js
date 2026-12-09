@@ -1,0 +1,27 @@
+'use strict';
+const fs=require('node:fs/promises');
+const os=require('node:os');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const {persistCompositeD5Reservation,reserveCompositeD5Physical}=require('../studio/composite-pg-d5-persistence');
+const digest=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+let root,ledger,trust,policy,request,pin;
+beforeEach(async()=>{
+ root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'forge-d5-')));
+ ledger=path.join(root,'ledger');trust=path.join(root,'trust');
+ await fs.mkdir(ledger);await fs.mkdir(trust);
+ const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519'),now=Date.now();
+ policy={version:1,purpose:'forge-d4-trust-v1',validFrom:now-1000,validUntil:now+120000,signers:[{id:'admin',publicKey:publicKey.export({type:'spki',format:'pem'}),fingerprint:crypto.createHash('sha256').update(publicKey.export({type:'spki',format:'der'})).digest('hex'),enabled:true,revoked:false,validFrom:now-1000,validUntil:now+120000,operations:['prepare']}]};
+ pin=digest(policy);
+ const approval={version:1,purpose:'forge-d4-operation-v1',policyHash:pin,resource:'forge-cluster-55439',operation:'prepare',stateHash:'a'.repeat(64),authorizationId:crypto.randomUUID(),signerId:'admin',issuedAt:now,expiresAt:now+60000};
+ request={approval,signature:crypto.sign(null,Buffer.from(JSON.stringify(approval)),privateKey).toString('base64'),expectedOperation:'prepare',expectedStateHash:approval.stateHash};
+ await fs.writeFile(path.join(trust,'current-policy.json'),JSON.stringify(policy));
+});
+afterEach(async()=>{await fs.rm(root,{recursive:true,force:true});});
+const reserve=()=>persistCompositeD5Reservation(ledger,trust,pin,request);
+test('D5 retains durable record and lock after return',async()=>{expect(await reserve()).toMatchObject({consumptionRecorded:true,lockRetained:true,physicalOperationAuthorized:false});expect(await fs.readdir(ledger)).toHaveLength(2);});
+test('D5 competing calls cannot overwrite lock',async()=>{const results=await Promise.allSettled([reserve(),reserve()]);expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);});
+test('D5 consumed UUID remains blocked after synthetic manual unlock',async()=>{await reserve();await fs.unlink(path.join(ledger,'forge-cluster-55439.lock'));await expect(reserve()).rejects.toMatchObject({code:'EEXIST'});expect(await fs.readdir(ledger)).toHaveLength(2);});
+test('D5 legacy entry blocks and retains lock',async()=>{await fs.writeFile(path.join(ledger,'c5-cluster-55439.lock'),'legacy');await expect(reserve()).rejects.toThrow('COMPOSITE_D5_LEGACY_OR_UNKNOWN_ENTRY');expect(await fs.readdir(ledger)).toContain('forge-cluster-55439.lock');});
+test('D5 changed policy rejected before lock',async()=>{policy.signers[0].revoked=true;await fs.writeFile(path.join(trust,'current-policy.json'),JSON.stringify(policy));await expect(reserve()).rejects.toThrow('COMPOSITE_D4_POLICY_INVALID');expect(await fs.readdir(ledger)).toHaveLength(0);});
+test('D5 physical admission disabled',()=>{expect(()=>reserveCompositeD5Physical()).toThrow('COMPOSITE_D5_PHYSICAL_ADMISSION_DISABLED');});

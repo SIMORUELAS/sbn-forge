@@ -1,0 +1,3 @@
+# D5 persistent reservation primitive
+
+Reads policy from separate directory rather than request, validates external pin using D4, acquires common exclusive lock, checks legacy/unknown entries and basic record consistency, rereads policy and checks expiry, writes and syncs permanent consumption record. Never unlocks automatically. Tests use temporary directories and actual filesystem writes. Six tests pending. External pin provenance, ACLs, ancestor/reparse and race resistance, policy rollback prevention, directory metadata durability, full historical record authenticity and independent fresh state are not established. Primitive must not be used on physical target until those controls are integrated; physical admission remains disabled.
