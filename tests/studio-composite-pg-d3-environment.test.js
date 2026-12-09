@@ -52,3 +52,17 @@ test('D3 blocks declared access',()=>{const x=evidenceSetup();x.evidence.payload
 test('D3 blocks incomplete group expansion',()=>{const x=evidenceSetup();x.evidence.payload.groupExpansionComplete=false;signEvidence(x);expect(evidenceReview(x).blockers).toContain('GROUP_EXPANSION_INCOMPLETE');});
 test('D3 blocks token privilege declarations',()=>{const x=evidenceSetup();x.evidence.payload.tokenPrivileges=['SeBackupPrivilege'];signEvidence(x);expect(evidenceReview(x).blockers).toContain('TOKEN_PRIVILEGES_REQUIRE_REVIEW');});
 test('D3 rejects duplicate access rows',()=>{const x=evidenceSetup();x.evidence.payload.access[1]=x.evidence.payload.access[0];signEvidence(x);expect(()=>evidenceReview(x)).toThrow('COMPOSITE_D3_ACCESS_INVALID');});
+
+const {reviewCompositeD3Preparation,executeCompositeD3}=require('../studio/composite-pg-d3-preparation');
+function preparationSetup(){
+ const before=setup(),after=evidenceSetup();
+ before.observation.observedAt=now-1000;
+ const payload={version:1,purpose:'forge-d3-preparation-reconciliation-v1',beforeReviewHash:reviewCompositeD3Environment(before.inventory,before.observation,now-1000).reviewHash,afterReviewHash:evidenceReview(after).reviewHash,accountSid:after.identity.sid,startedAt:now-900,completedAt:now-100,dataCreated:false,accountActivated:false,createdDirectories:after.inventory.directories.map(d=>d.name)};
+ return {before,after,receipt:{payload,signature:crypto.sign(null,Buffer.from(JSON.stringify(payload)),after.privateKey).toString('base64')}};
+}
+const preparationReview=x=>reviewCompositeD3Preparation(x.before,x.after,x.receipt,x.after.trust,now);
+const signReceipt=x=>{x.receipt.signature=crypto.sign(null,Buffer.from(JSON.stringify(x.receipt.payload)),x.after.privateKey).toString('base64');};
+test('D3 reconciles signed preparation without physical authorization',()=>{expect(preparationReview(preparationSetup())).toMatchObject({declaredPreparationMatched:true,signatureVerified:true,physicalPreparationVerified:false,executable:false});});
+test.each([['beforeReviewHash','bad'],['afterReviewHash','bad'],['accountSid','bad'],['startedAt',now-1001],['completedAt',now+1],['dataCreated',true],['accountActivated',true],['createdDirectories',[]]])('D3 rejects preparation mismatch %s',(field,value)=>{const x=preparationSetup();x.receipt.payload[field]=value;signReceipt(x);expect(()=>preparationReview(x)).toThrow('COMPOSITE_D3_PREPARATION_INVALID');});
+test('D3 rejects altered preparation signature',()=>{const x=preparationSetup();x.receipt.payload.completedAt--;expect(()=>preparationReview(x)).toThrow('COMPOSITE_D3_PREPARATION_SIGNATURE_INVALID');});
+test('D3 physical executor remains disabled',()=>{expect(()=>executeCompositeD3()).toThrow('COMPOSITE_D3_PHYSICAL_EXECUTOR_DISABLED');});

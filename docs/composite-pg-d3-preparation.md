@@ -1,0 +1,3 @@
+# D3 preparation reconciliation
+
+Signed receipt binds absent pre-state, post-quarantine signed evidence, SID, chronological creation interval and exact directory list. Rejects data creation and account activation. This is a synthetic reconciliation contract, not a physical creator or evidence writer. Existing C5 quarantine script still does not emit the protected preparation record; D4 must resolve trust, storage and replay controls before physical execution. No live token verification or physical authorization. Eleven new tests; 53 D3 tests expected. Validation parses existing administrative inventory script without running it.
