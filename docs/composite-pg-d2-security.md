@@ -1,0 +1,3 @@
+# D2 security policy review
+
+Policy is bound to C5 signed manifest securityReviewHash, requires exact approved PostgreSQL 15 minor release, official source identifiers, maximum seven-day review validity and declared support deadline. As of 2026-12-09 the official versioning page lists 15.20 and final release 2027-11-11. See https://www.postgresql.org/support/versioning/ and https://www.postgresql.org/support/security/15/. This is a dated observation, not a permanent approval. No live retrieval, independent policy authentication, binary execution or update. Eleven new tests pending; synthetic 15.1 is not an approved real release.

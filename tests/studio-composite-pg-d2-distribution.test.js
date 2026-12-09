@@ -22,3 +22,18 @@ test('D2 declared distribution matches without physical certification',()=>{expe
 test.each(['binaryReviewHash','provenanceReviewHash','packageSha256','release','observedAt'])('D2 rejects altered observation %s',field=>{const x=setup();x.observation[field]='bad';expect(()=>review(x)).toThrow('COMPOSITE_D2_DISTRIBUTION_INVALID');});
 test.each([['machine','I386'],['regularFile',false],['reparsePoint',true],['bytes',101],['sha256','bad'],['name','other.exe']])('D2 rejects signed extraction mismatch %s',(field,value)=>{const x=setup();x.observation.extractedFiles[0][field]=value;x.input.manifest.extractionEvidenceHash=digest(x.observation.extractedFiles);x.input.signature=crypto.sign(null,Buffer.from(JSON.stringify(x.input.manifest)),x.privateKey).toString('base64');x.observation.provenanceReviewHash=reviewCompositeC5Provenance({...x.input,now}).reviewHash;expect(()=>review(x)).toThrow('COMPOSITE_D2_EXTRACTION_MISMATCH');});
 test('D2 rejects unsigned extraction change',()=>{const x=setup();x.observation.extractedFiles[0].bytes++;expect(()=>review(x)).toThrow('COMPOSITE_D2_DISTRIBUTION_INVALID');});
+
+const {reviewCompositeD2Security}=require('../studio/composite-pg-d2-security');
+function securitySetup(changes={}){
+ const x=setup();
+ const policy={version:1,source:'https://www.postgresql.org/support/versioning/',securitySource:'https://www.postgresql.org/support/security/15/',reviewedAt:now-1,expiresAt:now+1000,supportEndsAt:now+2000,requiredRelease:'15.1',...changes};
+ x.input.manifest.securityReviewHash=digest(policy);
+ x.input.signature=crypto.sign(null,Buffer.from(JSON.stringify(x.input.manifest)),x.privateKey).toString('base64');
+ x.observation.provenanceReviewHash=reviewCompositeC5Provenance({...x.input,now}).reviewHash;
+ return {...x,policy};
+}
+const securityReview=x=>reviewCompositeD2Security(x.input,x.observation,x.policy,now);
+test('D2 signed current policy matches without physical certification',()=>{expect(securityReview(securitySetup())).toMatchObject({declaredPolicyMatched:true,patchLevelVerified:false,executable:false});});
+test.each(['15.0','15.20'])('D2 blocks unapproved release against %s',requiredRelease=>{expect(securityReview(securitySetup({requiredRelease})).blockers).toContain('RELEASE_NOT_APPROVED');});
+test.each([['source','https://example.com'],['securitySource','https://example.com'],['requiredRelease','16.1'],['expiresAt',now],['reviewedAt',now+1],['supportEndsAt',now],['expiresAt',now+604800001]])('D2 rejects invalid signed policy %s',(field,value)=>{expect(()=>securityReview(securitySetup({[field]:value}))).toThrow('COMPOSITE_D2_SECURITY_POLICY_INVALID');});
+test('D2 rejects unsigned policy modification',()=>{const x=securitySetup();x.policy.requiredRelease='15.2';expect(()=>securityReview(x)).toThrow('COMPOSITE_D2_SECURITY_POLICY_INVALID');});
