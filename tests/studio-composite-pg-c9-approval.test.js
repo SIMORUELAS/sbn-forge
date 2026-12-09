@@ -307,3 +307,16 @@ const connectionReview=x=>reviewCompositeC10Connection(x.input,x.authorization,x
 test('C10 declared connection matches but is not live proof',()=>{expect(connectionReview(connectionSetup())).toMatchObject({declaredConnectionMatched:true,liveConnectionVerified:false,fixtureExecutionAuthorized:false});});
 test.each([['address','localhost'],['port',5432],['database_name','sbn_portal_test'],['role_name','postgres'],['session_role','postgres'],['server_version',160000],['in_recovery',true],['systemIdentifier','1'],['approvalReviewHash','bad'],['contractHash','bad'],['observedAt',0]])('C10 rejects connection mismatch %s',(field,value)=>{const x=connectionSetup();x.observation[field]=value;expect(()=>connectionReview(x)).toThrow('COMPOSITE_C10_CONNECTION_MISMATCH');});
 test('C10 connection executor remains blocked',()=>{expect(()=>executeCompositeC10Connection()).toThrow('COMPOSITE_FIXTURE_INDEPENDENT_AUTHORIZATION_REQUIRED');});
+
+const {createCompositeC10RehearsalContract,reviewCompositeC10Rehearsal,executeCompositeC10Rehearsal}=require('../studio/composite-pg-c10-rehearsal');
+function rehearsalSetup(){
+ const x=connectionSetup(),c=createCompositeC10RehearsalContract();
+ return {...x,outcome:{contractHash:c.contractHash,connectionReviewHash:connectionReview(x).reviewHash,observedAt:x.now,status:'completed',rollbackConfirmed:true,emptySchemaAfterRollback:true,syntheticDataOnly:true,commitObserved:false,httpEvidence:{...c.expectedHttp}}};
+}
+const rehearsalReview=x=>reviewCompositeC10Rehearsal(x.input,x.authorization,x.observation,x.outcome,x.now);
+test('C10 rehearsal declared success remains non authorizing',()=>{expect(rehearsalReview(rehearsalSetup())).toMatchObject({status:'DECLARED_SUCCESS',liveTransactionVerified:false,liveHttpVerified:false,certified:false});});
+test.each(['failed','interrupted','unknown'])('C10 reconciles %s rehearsal',status=>{const x=rehearsalSetup();x.outcome.status=status;expect(rehearsalReview(x)).toMatchObject({status:'RECONCILIATION_REQUIRED',automaticRetryAllowed:false,lockReleaseAllowed:false});});
+test.each([['rollbackConfirmed',false],['emptySchemaAfterRollback',false],['syntheticDataOnly',false],['commitObserved',true]])('C10 reconciles unsafe %s',(field,value)=>{const x=rehearsalSetup();x.outcome[field]=value;expect(rehearsalReview(x).status).toBe('RECONCILIATION_REQUIRED');});
+test.each(['crudPassed','tenantRejected','foreignKeyConflicts','missingJwtRejected','unauthorizedRejected','deniedQueries'])('C10 reconciles HTTP mismatch %s',field=>{const x=rehearsalSetup();x.outcome.httpEvidence[field]=-1;expect(rehearsalReview(x).status).toBe('RECONCILIATION_REQUIRED');});
+test('C10 rejects unbound outcome',()=>{const x=rehearsalSetup();x.outcome.connectionReviewHash='bad';expect(()=>rehearsalReview(x)).toThrow('COMPOSITE_C10_REHEARSAL_INVALID');});
+test('C10 physical rehearsal blocked',()=>{expect(()=>executeCompositeC10Rehearsal()).toThrow('COMPOSITE_FIXTURE_INDEPENDENT_AUTHORIZATION_REQUIRED');});

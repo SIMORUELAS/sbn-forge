@@ -1,0 +1,3 @@
+# C10 transactional and HTTP outcome review
+
+Reuses provisioning fixture SQL hash and the expected counters of existing composite-pg-http-rehearsal.js (10 CRUD, 8 tenant checks, one FK conflict, two missing JWT and two unauthorized checks, zero denied queries). Recomputes C10 connection review. Declared completion requires rollback, empty schema, synthetic-only data and no commit. Any failure or ambiguous outcome requires reconciliation. No real transaction, HTTP injection, connection or credential activation is performed by this module. Existing execution gate retained. Sixteen new tests pending.
