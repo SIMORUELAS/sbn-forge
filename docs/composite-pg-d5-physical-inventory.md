@@ -1,0 +1,3 @@
+# D5.1 physical inventory
+
+Administrator Windows PowerShell 5.1 x64 read-only collector reuses administrative and D2 binary inventory scripts. Reports fixed NTFS volume, dedicated listener, existing PostgreSQL services (no changes), file hashes and signature observations. Default binary path is a hypothesis and can be overridden. Binary inspection errors are reported, not treated as approval. Does not execute PostgreSQL binaries, establish package authenticity, resolve DLL closure, verify effective ACLs or authorize any operation. Native execution pending on Windows. Collect output before further physical preparation.
