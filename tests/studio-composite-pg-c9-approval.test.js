@@ -252,3 +252,29 @@ test('rejects enabled marker',()=>{const x=markerSetup();x.observation.rows[0].e
 test('rejects duplicate marker row',()=>{const x=markerSetup();x.observation.rows.push({...x.observation.rows[0]});expect(()=>markerReview(x)).toThrow('COMPOSITE_C9_MARKER_INVALID');});
 test('rejects nullable marker column',()=>{const x=markerSetup();x.observation.columns[0].notNull=false;expect(()=>markerReview(x)).toThrow('COMPOSITE_C9_MARKER_INVALID');});
 test('rejects invalid marker signature',()=>{const x=markerSetup();x.markerSignature='bad';expect(()=>markerReview(x)).toThrow('COMPOSITE_C9_MARKER_BINDING_INVALID');});
+
+const {createCompositeC10Contract,reviewCompositeC10Readiness,executeCompositeC10}=require('../studio/composite-pg-c10-coordinator');
+const c10Input=x=>({history:x.history,base:x.base,extended:x.extended,authorization:x.authorization,observation:x.observation,signature:x.markerSignature});
+test('C10 contract is deterministic and blocked',()=>{
+ const c=createCompositeC10Contract();
+ expect(c).toEqual(createCompositeC10Contract());
+ expect(c).toMatchObject({syntheticDataOnly:true,executable:false,certified:false});
+ expect(c.blockers).toHaveLength(7);
+});
+test('C10 recomputes signed history without granting execution',()=>{
+ const x=markerSetup();
+ expect(reviewCompositeC10Readiness(c10Input(x),x.now)).toMatchObject({declaredHistoryVerified:true,physicalReadinessVerified:false,fixtureExecutionAuthorized:false,certified:false});
+});
+test('C10 rejects altered marker signature',()=>{
+ const x=markerSetup(),input=c10Input(x);input.signature='bad';
+ expect(()=>reviewCompositeC10Readiness(input,x.now)).toThrow('COMPOSITE_C9_MARKER_BINDING_INVALID');
+});
+test('C10 rejects expired evidence',()=>{
+ const x=markerSetup();
+ expect(()=>reviewCompositeC10Readiness(c10Input(x),x.now+60001)).toThrow();
+});
+test('C10 cannot bypass existing execution gate',()=>{
+ const x=markerSetup();
+ expect(()=>executeCompositeC10(c10Input(x),x.now)).toThrow('COMPOSITE_FIXTURE_INDEPENDENT_AUTHORIZATION_REQUIRED');
+});
+test('C10 rejects missing input',()=>{expect(()=>reviewCompositeC10Readiness(null)).toThrow('COMPOSITE_C10_INPUT_INVALID');});
