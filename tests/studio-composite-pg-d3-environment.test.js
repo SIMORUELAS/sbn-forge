@@ -34,3 +34,21 @@ test.each([['enabled',true],['localAccount',false],['groupSids',['S-1-5-32-544']
 test.each([['sid','bad'],['name','Administrator'],['environmentReviewHash','bad'],['observedAt',now-1]])('D3 rejects invalid identity %s',(field,value)=>{const x=quarantineSetup();x.identity[field]=value;expect(()=>quarantineReview(x)).toThrow('COMPOSITE_D3_IDENTITY_INVALID');});
 test.each(['owner','inheritance','extraRule','mask','inherited'])('D3 blocks unsafe ACL %s',mode=>{const x=quarantineSetup();const e=x.acl.entries[0];if(mode==='owner'){e.ownerSid=x.identity.sid;}else if(mode==='inheritance'){e.protected=false;}else if(mode==='extraRule'){e.rules.push({...e.rules[0],sid:x.identity.sid});}else if(mode==='mask'){e.rules[0].mask=1;}else{e.rules[0].inherited=true;}expect(quarantineReview(x).declaredQuarantineMatched).toBe(false);});
 test.each(['missing','duplicate','hash'])('D3 rejects incomplete ACL %s',mode=>{const x=quarantineSetup();if(mode==='missing'){x.acl.entries.pop();}else if(mode==='duplicate'){x.acl.entries[1]=x.acl.entries[0];}else{x.acl.identityHash='bad';}expect(()=>quarantineReview(x)).toThrow('COMPOSITE_D3_ACL_INVALID');});
+
+const {reviewCompositeD3Evidence}=require('../studio/composite-pg-d3-evidence');
+function evidenceSetup(){
+ const x=quarantineSetup(),{publicKey,privateKey}=crypto.generateKeyPairSync('ed25519');
+ const payload={version:1,purpose:'forge-d3-quarantine-evidence-v1',quarantineReviewHash:quarantineReview(x).reviewHash,accountSid:x.identity.sid,observedAt:now,expiresAt:now+1000,method:'offline-acl-model',access:x.inventory.directories.map(d=>({name:d.name,grantedMask:0})),tokenPrivileges:[],groupExpansionComplete:true};
+ const trust={publicKey:publicKey.export({type:'spki',format:'pem'}),pinnedFingerprint:crypto.createHash('sha256').update(publicKey.export({type:'spki',format:'der'})).digest('hex')};
+ return {...x,evidence:{payload,signature:crypto.sign(null,Buffer.from(JSON.stringify(payload)),privateKey).toString('base64')},trust,privateKey};
+}
+const signEvidence=x=>{x.evidence.signature=crypto.sign(null,Buffer.from(JSON.stringify(x.evidence.payload)),x.privateKey).toString('base64');};
+const evidenceReview=x=>reviewCompositeD3Evidence(x.inventory,x.observation,x.identity,x.acl,x.evidence,x.trust,now);
+test('D3 signed offline evidence never proves live access',()=>{expect(evidenceReview(evidenceSetup())).toMatchObject({signatureVerified:true,declaredAccessMatched:true,effectiveAccessVerified:false,protectedStorageVerified:false});});
+test.each([['purpose','other'],['accountSid','bad'],['expiresAt',now],['method','live'],['quarantineReviewHash','bad']])('D3 rejects signed evidence mismatch %s',(field,value)=>{const x=evidenceSetup();x.evidence.payload[field]=value;signEvidence(x);expect(()=>evidenceReview(x)).toThrow('COMPOSITE_D3_EVIDENCE_INVALID');});
+test('D3 rejects altered unsigned evidence',()=>{const x=evidenceSetup();x.evidence.payload.access[0].grantedMask=2;expect(()=>evidenceReview(x)).toThrow('COMPOSITE_D3_SIGNATURE_INVALID');});
+test('D3 rejects wrong signer pin',()=>{const x=evidenceSetup();x.trust.pinnedFingerprint='a'.repeat(64);expect(()=>evidenceReview(x)).toThrow('COMPOSITE_D3_SIGNATURE_INVALID');});
+test('D3 blocks declared access',()=>{const x=evidenceSetup();x.evidence.payload.access[0].grantedMask=1;signEvidence(x);expect(evidenceReview(x).declaredAccessMatched).toBe(false);});
+test('D3 blocks incomplete group expansion',()=>{const x=evidenceSetup();x.evidence.payload.groupExpansionComplete=false;signEvidence(x);expect(evidenceReview(x).blockers).toContain('GROUP_EXPANSION_INCOMPLETE');});
+test('D3 blocks token privilege declarations',()=>{const x=evidenceSetup();x.evidence.payload.tokenPrivileges=['SeBackupPrivilege'];signEvidence(x);expect(evidenceReview(x).blockers).toContain('TOKEN_PRIVILEGES_REQUIRE_REVIEW');});
+test('D3 rejects duplicate access rows',()=>{const x=evidenceSetup();x.evidence.payload.access[1]=x.evidence.payload.access[0];signEvidence(x);expect(()=>evidenceReview(x)).toThrow('COMPOSITE_D3_ACCESS_INVALID');});
