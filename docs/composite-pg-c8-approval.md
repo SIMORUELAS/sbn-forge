@@ -1,0 +1,3 @@
+# C8 approval
+
+Historical C7 signed approval is recomputed at its declared review time; it does not prove C7 execution or completion. Current declared inventory must match the instance identifier and expected C7 state. C8 Ed25519 approval binds the resulting plan. Separate exclusive reservation primitive uses a C8 lock and consumption file, retains lock on failure, and is non-authorizing. No shared cross-stage exclusion or independently protected ledger verified. Physical role creation always refuses. Thirteen new tests pending. Synthetic outcome reconciliation and final validation remain pending.
