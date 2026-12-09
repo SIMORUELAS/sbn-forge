@@ -32,3 +32,26 @@ test('D4 same UUID across operation scopes is consumed once',async()=>{const x=s
 test('D4 invalid approval cannot enter rehearsal',async()=>{const x=setup();x.signature='bad';await expect(rehearseCompositeD4Reservations([setup(),x])).rejects.toThrow('COMPOSITE_D4_SIGNATURE_INVALID');});
 test('D4 rejects incompatible rehearsal options',async()=>{await expect(rehearseCompositeD4Reservations([setup(),setup()],{concurrent:true,interruptAfterConsumption:true})).rejects.toThrow('COMPOSITE_D4_REHEARSAL_INVALID');});
 test('D4 physical ledger stays disabled',()=>{expect(()=>reserveCompositeD4Physical()).toThrow('COMPOSITE_D4_PHYSICAL_LEDGER_DISABLED');});
+
+const {reviewCompositeD4Recovery,releaseCompositeD4Physical}=require('../studio/composite-pg-d4-recovery');
+function recoverySetup(){
+ const x=setup(),review=reviewCompositeD4Authorization(x);
+ const lock={version:1,authorizationId:review.authorizationId,operation:review.operation,reviewHash:review.reviewHash};
+ const consumption={...lock};
+ const observation={lockHash:digest(lock),observedAt:x.now,operationActive:false,storageProtected:true,outcome:'completed',evidenceHash:'b'.repeat(64)};
+ const payload={version:1,purpose:'forge-d4-recovery-v1',resource:'forge-cluster-55439',authorizationId:lock.authorizationId,lockHash:digest(lock),consumptionHash:digest(consumption),observationHash:digest(observation),decision:'review-release',issuedAt:x.now,expiresAt:x.now+1000};
+ return {lock,consumption,observation,receipt:{payload,signature:crypto.sign(null,Buffer.from(JSON.stringify(payload)),x.privateKey).toString('base64')},trust:{publicKey:x.policy.signers[0].publicKey,pinnedFingerprint:x.policy.signers[0].fingerprint},now:x.now,privateKey:x.privateKey};
+}
+function signRecovery(x){
+ x.receipt.payload.consumptionHash=x.consumption?digest(x.consumption):null;
+ x.receipt.payload.observationHash=digest(x.observation);
+ x.receipt.signature=crypto.sign(null,Buffer.from(JSON.stringify(x.receipt.payload)),x.privateKey).toString('base64');
+}
+test('D4 signed recovery never releases physical lock',()=>{expect(reviewCompositeD4Recovery(recoverySetup())).toMatchObject({declaredRecoveryMatched:true,signatureVerified:true,lockReleaseAuthorized:false,consumptionDeletionAllowed:false});});
+test.each([['operationActive',true,'OPERATION_ACTIVE'],['storageProtected',false,'STORAGE_PROTECTION_UNCONFIRMED'],['outcome','unknown','OUTCOME_UNCERTAIN']])('D4 recovery blocks %s',(field,value,blocker)=>{const x=recoverySetup();x.observation[field]=value;signRecovery(x);expect(reviewCompositeD4Recovery(x).blockers).toContain(blocker);});
+test.each([null,{version:1}])('D4 recovery blocks missing or mismatched consumption %j',value=>{const x=recoverySetup();x.consumption=value;signRecovery(x);expect(reviewCompositeD4Recovery(x).declaredRecoveryMatched).toBe(false);});
+test.each([['purpose','other'],['decision','delete'],['expiresAt',100000],['authorizationId','bad'],['lockHash','bad']])('D4 rejects recovery receipt %s',(field,value)=>{const x=recoverySetup();x.receipt.payload[field]=value;signRecovery(x);expect(()=>reviewCompositeD4Recovery(x)).toThrow('COMPOSITE_D4_RECOVERY_RECEIPT_INVALID');});
+test('D4 rejects stale recovery observation',()=>{const x=recoverySetup();x.observation.observedAt=x.now-60001;signRecovery(x);expect(()=>reviewCompositeD4Recovery(x)).toThrow('COMPOSITE_D4_RECOVERY_OBSERVATION_INVALID');});
+test('D4 rejects tampered recovery signature',()=>{const x=recoverySetup();x.receipt.payload.expiresAt--;expect(()=>reviewCompositeD4Recovery(x)).toThrow('COMPOSITE_D4_RECOVERY_SIGNATURE_INVALID');});
+test('D4 rejects wrong recovery pin',()=>{const x=recoverySetup();x.trust.pinnedFingerprint='a'.repeat(64);expect(()=>reviewCompositeD4Recovery(x)).toThrow('COMPOSITE_D4_RECOVERY_SIGNATURE_INVALID');});
+test('D4 physical release disabled',()=>{expect(()=>releaseCompositeD4Physical()).toThrow('COMPOSITE_D4_PHYSICAL_RELEASE_DISABLED');});

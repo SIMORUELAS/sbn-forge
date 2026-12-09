@@ -1,0 +1,3 @@
+# D4 recovery and evidence review
+
+Signed recovery receipt binds exact lock, consumption record and fresh declared outcome evidence. Missing or mismatched consumption, active operation, uncertain outcome and unconfirmed storage protection block declared reconciliation. No consumption deletion or automatic unlock. Caller pin is not independent recovery authority; evidence hash is a declaration, not inspection of evidence bytes. No protected evidence writer or physical release implemented. Fifteen synthetic tests pending. Separate recovery authority, durable storage and physical verification remain mandatory before deployment.
