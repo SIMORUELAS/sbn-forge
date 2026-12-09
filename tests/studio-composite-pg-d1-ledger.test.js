@@ -1,0 +1,13 @@
+'use strict';
+const {reviewCompositeD1LedgerInventory}=require('../studio/composite-pg-d1-reconciliation');
+const {createCompositeSharedReservationContract}=require('../studio/composite-pg-c10-shared-reservation');
+const now=100000,id='12345678-1234-4234-8234-123456789abc';
+const entry=name=>({name,regularFile:true,reparsePoint:false,sha256:'a'.repeat(64)});
+const review=entries=>reviewCompositeD1LedgerInventory({contractHash:createCompositeSharedReservationContract().contractHash,observedAt:now,entries},now);
+test('D1 empty inventory never authorizes migration',()=>{expect(review([])).toMatchObject({declaredInventoryClear:true,migrationAuthorized:false,physicalReservationAcquired:false});});
+test.each(createCompositeSharedReservationContract().legacyLocks.concat('forge-cluster-55439.lock'))('D1 retains lock %s',name=>{expect(review([entry(name)]).blockers).toContain('LOCK_PRESENT');});
+test('D1 detects legacy and global duplicate',()=>{expect(review([entry('c5-'+id+'.json'),entry('authorization-'+id+'.json')]).blockers).toEqual(['DUPLICATE_AUTHORIZATION','LEGACY_AUTHORIZATION_PRESENT']);});
+test('D1 retains global consumed ID',()=>{expect(review([entry('authorization-'+id+'.json')]).consumedIds).toEqual([id]);});
+test('D1 unknown entry blocks migration',()=>{expect(review([entry('unknown')]).blockers).toContain('UNKNOWN_ENTRY');});
+test('D1 rejects reparse point',()=>{expect(()=>review([{...entry('unknown'),reparsePoint:true}])).toThrow('COMPOSITE_D1_LEDGER_ENTRY_INVALID');});
+test('D1 rejects duplicate names',()=>{expect(()=>review([entry('unknown'),entry('unknown')])).toThrow('COMPOSITE_D1_LEDGER_ENTRY_INVALID');});

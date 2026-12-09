@@ -327,3 +327,8 @@ test('C10 consolidation deterministic and non authorizing',()=>{const x=rehearsa
 test.each(['failed','unknown','interrupted'])('C10 consolidation retains reconciliation for %s',status=>{const x=rehearsalSetup();x.outcome.status=status;expect(consolidate(x)).toMatchObject({status:'RECONCILIATION_REQUIRED',automaticRetryAllowed:false,lockReleaseAllowed:false,automaticCleanupAllowed:false});});
 test('C10 consolidation binds outcome changes',()=>{const x=rehearsalSetup(),before=consolidate(x);x.outcome.rollbackConfirmed=false;expect(consolidate(x).evidenceHash).not.toBe(before.evidenceHash);});
 test('C10 consolidation rejects tampered connection',()=>{const x=rehearsalSetup();x.observation.port=5432;expect(()=>consolidate(x)).toThrow('COMPOSITE_C10_CONNECTION_MISMATCH');});
+
+const {reviewCompositeD1Historical}=require('../studio/composite-pg-d1-reconciliation');
+test('D1 expired historical review never reauthorizes',()=>{const x=rehearsalSetup();expect(reviewCompositeD1Historical(x.input,x.authorization,x.observation,x.outcome,x.now+60001)).toMatchObject({authorizationExpired:true,historicalChainMatched:true,status:'RECONCILIATION_REQUIRED',executable:false,lockReleaseAllowed:false});});
+test('D1 rejects future historical outcome',()=>{const x=rehearsalSetup();expect(()=>reviewCompositeD1Historical(x.input,x.authorization,x.observation,x.outcome,x.now-1)).toThrow('COMPOSITE_D1_HISTORY_TIME_INVALID');});
+test('D1 rejects tampered historical chain',()=>{const x=rehearsalSetup();x.outcome.connectionReviewHash='bad';expect(()=>reviewCompositeD1Historical(x.input,x.authorization,x.observation,x.outcome,x.now+60001)).toThrow('COMPOSITE_C10_REHEARSAL_INVALID');});
