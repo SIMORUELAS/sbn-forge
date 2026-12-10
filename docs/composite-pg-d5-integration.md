@@ -21,30 +21,28 @@ C5, C7, C8, C9, C10 y D4 contienen variantes históricas de reserva o consumo. D
 
 ## Actualizar y validar el worktree Windows
 
-Usa el worktree existente en una sesión Windows PowerShell 5.1 x64 **sin elevar**. El ZIP review y sus fixtures necesitan .NET Framework 4.8. Antes de ejecutar este procedimiento, confirma en el PR el SHA de la revisión, ya que un avance posterior de la rama no forma parte de la revisión aprobada.
+El directorio oficial de desarrollo es `C:\PROYECTOS WEB 2026\SBN\sbn-forge-v0.1.0`. Valida este hotfix en el worktree existente `C:\PROYECTOS WEB 2026\SBN\sbn-forge-d5-pr2`, con Windows PowerShell 5.1 x64 sin elevación y .NET Framework 4.8. Mantén HEAD desacoplado. Copia el SHA completo del hotfix desde el PR #2.
 
 ```powershell
 Set-Location -LiteralPath 'C:\PROYECTOS WEB 2026\SBN\sbn-forge-d5-pr2'
-if (@(git status --porcelain).Count -ne 0 -or $LASTEXITCODE -ne 0) { throw 'Worktree no limpio' }
-if ((git branch --show-current) -ne 'feature/d5-postgresql-lab' -or $LASTEXITCODE -ne 0) { throw 'Rama inesperada' }
+$status = @(git status --porcelain)
+if ($LASTEXITCODE -ne 0 -or $status.Count -ne 0) { throw 'Worktree no limpio' }
 git fetch origin feature/d5-postgresql-lab
 if ($LASTEXITCODE -ne 0) { throw 'Fetch falló' }
-$ExpectedCommit = Read-Host 'SHA completo revisado del PR #2'
-if ($ExpectedCommit -notmatch '^[a-f0-9]{40}$' -or (git rev-parse FETCH_HEAD) -ne $ExpectedCommit -or $LASTEXITCODE -ne 0) {
+$remoteHead = git rev-parse FETCH_HEAD
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo leer el SHA remoto' }
+$ExpectedCommit = Read-Host 'SHA completo revisado del hotfix del PR #2'
+if ($ExpectedCommit -notmatch '^[a-fA-F0-9]{40}$' -or $remoteHead -ine $ExpectedCommit) {
     throw 'La rama remota no coincide con la revisión aprobada'
 }
-git merge --ff-only $ExpectedCommit
-if ($LASTEXITCODE -ne 0) { throw 'El worktree no admite fast-forward' }
-npm.cmd ci
-if ($LASTEXITCODE -ne 0) { throw 'npm ci falló' }
-
-# Conserva esta tabla vacía para software y fixtures. Para revisar el paquete,
-# rellena los cuatro campos tras completar la verificación siguiente.
-$Package = @{}
-.\scripts\validate-forge-d5.ps1 -ExpectedCommit $ExpectedCommit @Package
+git switch --detach $ExpectedCommit
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo actualizar el worktree' }
+.\scripts\validate-forge-d5.ps1 -ExpectedCommit $ExpectedCommit -NativeGuardOnly
 ```
 
-El script conserva `jest.json` y `review.json` con sus SHA-256. Ejecuta ESLint, las suites D5, los casos ZIP del repositorio y una prueba nativa de que no se puede renombrar un directorio mientras se conserva su handle. En modo paquete agrega el inventario D2. Si se requiere inventario del host, el mismo script admite `-ObserveHost` en una sesión elevada separada, sin parámetros de paquete y sin ejecutar npm ni Jest.
+`-NativeGuardOnly` ejecuta los 11 casos ZIP y las pruebas Win32 en el mismo volumen fijo NTFS de la evidencia, sin npm ni Jest. Este hotfix mantiene los manifiestos intactos y el procedimiento no reinstala dependencias. Comprueba en `review.json` que `reviewedCommit` coincida, `result` sea `passed`, `archiveChecks.nativeStatus` sea `passed` y `guardedExtractionAndInventoryPassed` sea `true`. Conserva el SHA-256 que imprime el script. Si falla, conserva `review.json` con `result: not-approved`, etapa, mensaje y sondas Win32 ya ejecutadas. También se conserva `jest.json` si se generó en una ejecución completa. La persistencia del informe requiere que se haya podido crear y escribir el directorio de evidencia.
+
+Para una revisión posterior del paquete, el mismo validador admite los parámetros de paquete detallados abajo, en lugar de `-NativeGuardOnly`. Ese modo exige que la prueba nativa pase antes de abrir el ZIP. El modo `-ObserveHost` se reserva para inventario de solo lectura en una sesión elevada separada.
 
 ### Obtención y verificación del ZIP
 
@@ -67,7 +65,7 @@ El script conserva `jest.json` y `review.json` con sus SHA-256. Ejecuta ESLint, 
    }
    ```
 
-   Usa esta tabla en el paso consolidado anterior. El script vuelve a comparar el hash sobre el mismo flujo que extrae.
+   Desde ese mismo worktree y revisión, ejecuta `.\scripts\validate-forge-d5.ps1 -ExpectedCommit $ExpectedCommit @Package`. El script vuelve a comparar el hash sobre el mismo flujo que extrae.
 
 El espejo oficial de Git confirmó el tag de código fuente `REL_15_20` (`6a84c5137e820f46f0123276f546eec5b9a56e70`). Eso no confirma que exista el ZIP 15.20 ni que sea el parche publicado más reciente. En Codex, las consultas de sólo lectura a PostgreSQL y a la [página de binarios de EDB](https://www.enterprisedb.com/download-postgresql-binaries) recibieron HTTP 403 del túnel CONNECT. No se obtuvo el checksum oficial ni se descargó un paquete.
 
@@ -111,3 +109,16 @@ Objetivo: PostgreSQL 15 actualizado en `127.0.0.1:55439`, raíz `C:\SBN_FORGE_TE
 - `sbn-forge-d5-pr2-archive.json`: `dd434d1c64a60aaed4c559f1fa5c8a58573a7e2a6d06bd369ecc0cddc697907a`.
 
 Siguen pendientes la revisión Windows de esta nueva revisión, la adquisición y autenticación del ZIP real, la inspección física de bibliotecas cargadas, las verificaciones NTFS y la protección persistente del registro. No se crearon cuentas Windows, no se modificaron ACL existentes y no se ejecutó PostgreSQL.
+
+
+## D5.1 — Protección por handles
+
+El operador reportó que Windows PowerShell 5.1 x64 sin elevación ejecutó ESLint y aprobó 19/19 pruebas Jest en 2/2 suites en 2.472 s, sobre `e399ef4f6a2b21938afd424bdab6525fd50cc74b`. Los 11 casos ZIP llegaron al final de su secuencia. Después falló la prueba nativa con `Pinned directory could be renamed.` El proceso no completó la validación ni produjo `review.json`. Directorio reportado: `C:\Users\JRUELAS\AppData\Local\Temp\forge-d5-219cbf37fa9246e29feaa83eb7f7d8e1`. No se inspeccionaron los archivos de esa ejecución.
+
+**Causa y corrección.** El handle anterior solicitaba únicamente `FILE_READ_ATTRIBUTES`. Los accesos a atributos no participan por sí solos en la comprobación de compartición de lectura, escritura y borrado de `CreateFileW`. Ahora se solicita además `FILE_LIST_DIRECTORY` para directorios o `FILE_READ_DATA` para archivos (ambos son el bit `0x1`). Se conserva exclusivamente `FILE_SHARE_READ`. Omitir `FILE_SHARE_WRITE` y `FILE_SHARE_DELETE` protege el objeto abierto frente a nuevas aperturas incompatibles, incluidas las que solicitan `DELETE` para renombrarlo. `FILE_FLAG_BACKUP_SEMANTICS` permite abrir directorios sujetos a los permisos del usuario. `FILE_FLAG_OPEN_REPARSE_POINT` abre el objeto final sin seguir su redirección y permite rechazarlo al inspeccionar sus atributos por handle. Cada ancestro se abre desde la raíz y permanece abierto hasta que se libera el guard. Una apertura incompatible previa hace fallar la adquisición. [CreateFileW](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-createfilew) · [MoveFileExW](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefileexw)
+
+**Pruebas nativas.** Se mantiene la prueba original de renombrado. Las sondas usan códigos Win32 y registran las fases con el guard abierto y liberado. Exigen `ERROR_SHARING_VIOLATION` (32) para renombrar y borrar el directorio, renombrar el ancestro, renombrar o borrar el ZIP y abrirlo para escribir o borrar. La sustitución en dos pasos de un directorio depende de poder renombrar primero el original. Para la sustitución directa del archivo, se admite 32 o 5 únicamente con prueba independiente de apertura `DELETE` que devuelve 32 y éxito de esa misma sustitución tras liberar el handle. Los controles positivos extraen un ZIP y enumeran y leen su contenido con los handles abiertos. Tras liberar los handles se comprueban el renombrado, borrado y sustitución reales.
+
+**Límites.** El guard protege los objetos abiertos y sus ancestros explícitos. No hace inmutables los hijos del staging ni controla la escritura de atributos, la seguridad del perfil o el espacio de nombres DOS. La creación de hijos sigue permitida y requiere staging privado con la ACL verificada. El hash y la extracción usan la misma secuencia abierta y el guard del ZIP permanece activo hasta cerrar esa secuencia. No hay garantía contra otro proceso de la misma identidad, un administrador, cambios fuera de los objetos retenidos o carreras después de liberar los handles. El paquete queda bloqueado si el guard o las pruebas nativas fallan. La admisión física, `initdb` y `pg_ctl` siguen bloqueados.
+
+**Evidencia del hotfix en Linux.** ESLint aprobado. PowerShell 7.7.1 analizó los tres archivos PowerShell, compiló las dos clases C# y pasó los 11 casos ZIP portables. SHA-256 de `sbn-forge-d5-hotfix-archive.json`: `697e8d05b528409cd9042a8f84f5fc234f8e20d93ba7550bea1883efc85a96bc`. Las sondas Win32 quedaron sin ejecutar. No se repitió Jest porque sus componentes permanecieron intactos.

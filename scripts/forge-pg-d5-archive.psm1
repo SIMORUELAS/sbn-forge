@@ -88,6 +88,8 @@ function Get-D5ZipPlan {
     }
 }
 
+# The Windows caller holds path guards on the source and staging root throughout
+# this function. The staging ACL protects newly created descendants.
 function Expand-D5VerifiedZip {
     param([string]$Path, [string]$Destination, [string]$ExpectedHash)
 

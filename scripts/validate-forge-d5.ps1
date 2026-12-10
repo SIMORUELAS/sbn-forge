@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory=$true,ParameterSetName='Package')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ProviderSha256,
     [Parameter(Mandatory=$true,ParameterSetName='Package')][ValidatePattern('^15\.[0-9]+$')][string]$ExpectedRelease,
     [Parameter(Mandatory=$true,ParameterSetName='Package')][ValidatePattern('^(|[A-Za-z0-9_-]+)$')][AllowEmptyString()][string]$PackageRoot,
+    [Parameter(Mandatory=$true,ParameterSetName='NativeGuard')][switch]$NativeGuardOnly,
     [switch]$ObserveHost
 )
 
@@ -41,7 +42,7 @@ function Assert-LocalPath {
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if ($ObserveHost -and (-not $elevated -or $PSCmdlet.ParameterSetName -eq 'Package')) {
+if ($ObserveHost -and (-not $elevated -or $PSCmdlet.ParameterSetName -ne 'Software')) {
     throw 'Host observation requires a separate elevated session without package parameters.'
 }
 if ($elevated -and -not $ObserveHost) {
@@ -57,22 +58,39 @@ $rule = New-Object Security.AccessControl.FileSystemAccessRule($identity.User, '
 $acl.AddAccessRule($rule)
 [void][IO.Directory]::CreateDirectory($evidence, $acl)
 $resultsPath = Join-Path $evidence 'jest.json'
-$report = [ordered]@{ reviewedCommit=$ExpectedCommit; software=$null; package=$null; hostObservation=$null; physicalOperationAuthorized=$false; certified=$false }
-Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
+$reportPath = Join-Path $evidence 'review.json'
+$report = [ordered]@{
+    reviewedCommit=$ExpectedCommit; mode=$PSCmdlet.ParameterSetName; result='not-approved'; stage='worktree'
+    failure=$null; software=$null; archiveChecks=$null; package=$null; hostObservation=$null
+    physicalOperationAuthorized=$false; certified=$false
+}
+$locationPushed = $false
 try {
+    Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
+    $locationPushed = $true
     $head = Invoke-Checked git @('rev-parse','HEAD')
     if ($head -ine $ExpectedCommit) { throw 'Unexpected Git commit.' }
     if (@(Invoke-Checked git @('status','--porcelain')).Count -ne 0) { throw 'Working tree must be clean.' }
-    if (-not $ObserveHost) {
+    if (-not $ObserveHost -and -not $NativeGuardOnly) {
+        $report.software = [ordered]@{ lintPassed=$false; testsPassed=$null }
+        $report.stage = 'eslint'
         Invoke-Checked npm.cmd @('run','lint')
+        $report.software.lintPassed = $true
+        $report.stage = 'jest'
         Invoke-Checked npm.cmd @('test','--','--runTestsByPath','tests/studio-composite-pg-d5-persistence.test.js','tests/forge-pg-d5-imports.test.js','--json',"--outputFile=$resultsPath")
         $result = Get-Content -LiteralPath $resultsPath -Raw | ConvertFrom-Json
         if (-not $result.success -or $result.numPassedTestSuites -ne 2 -or $result.numPassedTests -lt 11 -or
             $result.numPassedTests -ne $result.numTotalTests) { throw 'Incomplete D5 test evidence.' }
-        $archiveChecks = & (Join-Path $PSScriptRoot 'test-forge-d5-archive.ps1') -EvidenceDirectory $evidence
-        $report.software = [ordered]@{ lintPassed=$true; testsPassed=$result.numPassedTests; archiveChecks=$archiveChecks }
+        $report.software.testsPassed = $result.numPassedTests
+    }
+    if (-not $ObserveHost) {
+        $report.stage = 'archive-and-native-guard'
+        $report.archiveChecks = [ordered]@{}
+        $null = & (Join-Path $PSScriptRoot 'test-forge-d5-archive.ps1') -EvidenceDirectory $evidence -Result $report.archiveChecks
+        if (-not $report.archiveChecks.nativePathGuardPassed) { throw 'Native path guard validation is required.' }
     }
     if ($PSCmdlet.ParameterSetName -eq 'Package') {
+        $report.stage = 'package'
         Import-Module (Join-Path $PSScriptRoot 'forge-pg-d5-archive.psm1')
         if (-not ('ForgeD5PathGuard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'forge-pg-d5-path-guard.cs') }
         Assert-LocalPath $PackagePath
@@ -133,17 +151,36 @@ try {
         } finally { $evidenceGuard.Dispose() }
     }
     if ($ObserveHost) {
+        $report.stage = 'host-observation'
         $report.hostObservation = [ordered]@{
             physical = (& (Join-Path $PSScriptRoot 'forge-pg-d5-physical-inventory.ps1') | ConvertFrom-Json)
             administrative = (& (Join-Path $PSScriptRoot 'forge-pg-d5-administrative-observation.ps1') | ConvertFrom-Json)
         }
     }
+    $report.stage = 'final-worktree'
     if (@(Invoke-Checked git @('status','--porcelain')).Count -ne 0) { throw 'Working tree changed.' }
-    $report.completedAtUtc = [DateTime]::UtcNow.ToString('o')
-    $report | ConvertTo-Json -Depth 18 | Set-Content -LiteralPath (Join-Path $evidence 'review.json') -Encoding UTF8
-    if (-not $ObserveHost) { Get-FileHash -LiteralPath $resultsPath -Algorithm SHA256 }
-    Get-FileHash -LiteralPath (Join-Path $evidence 'review.json') -Algorithm SHA256
+    $report.stage = 'complete'
+    $report.result = 'passed'
+} catch {
+    $exception = $_.Exception
+    $nativeCode = $null
+    for ($inner = $exception; $null -ne $inner; $inner = $inner.InnerException) {
+        if ($inner -is [ComponentModel.Win32Exception]) { $nativeCode = $inner.NativeErrorCode; break }
+    }
+    $report.failure = [ordered]@{ message=$exception.Message; win32=$nativeCode }
+    throw
 } finally {
-    Pop-Location
+    if ($locationPushed) { Pop-Location }
+    $report.completedAtUtc = [DateTime]::UtcNow.ToString('o')
     Write-Host "D5 evidence directory: $evidence"
+    try {
+        $report | ConvertTo-Json -Depth 18 | Set-Content -LiteralPath $reportPath -Encoding UTF8
+        Get-FileHash -LiteralPath $reportPath -Algorithm SHA256
+        if (Test-Path -LiteralPath $resultsPath -PathType Leaf) {
+            Get-FileHash -LiteralPath $resultsPath -Algorithm SHA256
+        }
+    } catch {
+        if ($report.result -eq 'passed') { throw }
+        Write-Warning "Could not persist or hash all D5 evidence: $($_.Exception.Message)"
+    }
 }
