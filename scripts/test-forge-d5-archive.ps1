@@ -73,6 +73,66 @@ function Assert-NativeResult {
     }
 }
 
+function Test-ObservedIdentity {
+    param($Held, $Reopened)
+    return [ForgeD5PathGuard]::SameObject($Held, $Reopened) -and
+        $Held.FinalPathWin32 -eq 0 -and $Reopened.FinalPathWin32 -eq 0 -and
+        $Held.AttributesWin32 -eq 0 -and $Reopened.AttributesWin32 -eq 0 -and
+        $Held.FinalVolumePath -ceq $Reopened.FinalVolumePath
+}
+
+function Measure-NativeSharing {
+    $configurations = @(
+        @{ name='attributes-read-share'; access=[uint32]0x80; share=[uint32]1 },
+        @{ name='guard-read-share'; access=[ForgeD5PathGuard]::GuardAccess; share=[ForgeD5PathGuard]::GuardShare },
+        @{ name='generic-read-share'; access=[uint32]2147483648; share=[uint32]1 },
+        @{ name='guard-share-all-control'; access=[ForgeD5PathGuard]::GuardAccess; share=[uint32]7 }
+    )
+    $Result.matrix = @()
+    foreach ($kind in @('directory', 'file')) {
+        foreach ($config in $configurations) {
+            $row = [ordered]@{ kind=$kind; configuration=$config.name; trial=$null; error=$null; checksPassed=$null }
+            $Result.matrix += $row
+            try {
+                $original = Join-Path $scratch "$kind-$($config.name)"
+                $candidate = "$original-candidate"
+                if ($kind -eq 'directory') {
+                    [void][IO.Directory]::CreateDirectory($original)
+                    [void][IO.Directory]::CreateDirectory($candidate)
+                } else {
+                    [IO.File]::WriteAllText($original, 'original')
+                    [IO.File]::WriteAllText($candidate, 'candidate')
+                }
+                $trial = [ForgeD5PathProbe]::Compare($original, "$original-moved", $candidate, "$original-released",
+                    $config.access, $config.share)
+                $row.trial = $trial
+                $row.sameAtOpen = Test-ObservedIdentity $trial.HeldBefore $trial.OriginalBefore
+                $row.heldIdentitySurvived = [ForgeD5PathGuard]::SameObject($trial.HeldBefore, $trial.HeldAfter)
+                $row.renamePreservedIdentity = [ForgeD5PathGuard]::SameObject($trial.HeldAfter, $trial.DestinationAfter)
+                $row.substitutionDetected = $trial.SubstituteWhileOpenWin32 -eq 0 -and
+                    $null -ne $trial.OriginalAfterSubstitution.FileId -and
+                    -not [ForgeD5PathGuard]::SameObject($trial.HeldAfter, $trial.OriginalAfterSubstitution)
+                if ($config.name -eq 'guard-read-share') {
+                    $row.checksPassed = $row.sameAtOpen -and $row.heldIdentitySurvived -and
+                        $trial.DeleteOpenWin32 -eq 32 -and $trial.WriteOpenWin32 -eq 32 -and
+                        $trial.RenameWhileOpenWin32 -eq 32 -and $trial.RenameAfterCloseWin32 -eq 0 -and
+                        (Test-ObservedIdentity $trial.HeldAfter $trial.OriginalAfter) -and
+                        $trial.DestinationAfter.OpenWin32 -eq 2
+                } elseif ($config.name -eq 'guard-share-all-control') {
+                    $row.checksPassed = $row.sameAtOpen -and $row.heldIdentitySurvived -and
+                        $trial.DeleteOpenWin32 -eq 0 -and $trial.WriteOpenWin32 -eq 0 -and
+                        $trial.RenameWhileOpenWin32 -eq 0 -and $trial.RenameAfterCloseWin32 -eq 0 -and
+                        $row.renamePreservedIdentity -and $row.substitutionDetected
+                }
+            } catch {
+                $row.error = $_.Exception.Message
+                $row.checksPassed = $false
+            }
+        }
+    }
+    $Result.matrixPassed = @($Result.matrix | Where-Object { $_.checksPassed -eq $false }).Count -eq 0
+}
+
 $scratch = Join-Path $EvidenceDirectory ('archive-tests-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($scratch)
 try {
@@ -90,8 +150,23 @@ try {
 
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
         $Result.nativeStatus = 'failed'
-        if (-not ('ForgeD5PathGuard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'forge-pg-d5-path-guard.cs') }
-        if (-not ('ForgeD5PathProbe' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'forge-pg-d5-path-probe.cs') }
+        if (('ForgeD5PathGuard' -as [type]) -or ('ForgeD5PathProbe' -as [type])) {
+            throw 'D5 native types are already loaded. Start a fresh Windows PowerShell process.'
+        }
+        $nativeSource = @(
+            (Join-Path $PSScriptRoot 'forge-pg-d5-path-guard.cs'),
+            (Join-Path $PSScriptRoot 'forge-pg-d5-path-probe.cs')
+        )
+        $versionKey = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+        $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($scratch))
+        $Result.nativeEnvironment = [ordered]@{
+            os=[Environment]::OSVersion.VersionString; windowsBuild=$versionKey.GetValue('CurrentBuildNumber')
+            buildRevision=$versionKey.GetValue('UBR'); fileSystem=$drive.DriveFormat
+            powerShell=[string]$PSVersionTable.PSVersion; process64Bit=[Environment]::Is64BitProcess
+            flags='0x02200000'; sources=@(Get-FileHash -LiteralPath $nativeSource -Algorithm SHA256)
+        }
+        Add-Type -Path $nativeSource
+        Measure-NativeSharing
         $parent = Join-Path $scratch 'guard-parent'
         $movedParent = Join-Path $scratch 'guard-parent-renamed'
         $target = Join-Path $parent 'guard-target'
@@ -101,7 +176,21 @@ try {
         [void][IO.Directory]::CreateDirectory($candidate)
         $guard = [ForgeD5PathGuard]::new($target, $true)
         try {
-            Assert-NativeResult 'rename-directory' 'pinned' 32 ([ForgeD5PathProbe]::Rename($target, $moved))
+            $Result.originalRename = [ordered]@{
+                heldBefore=$guard.ObserveChain()
+                originalBefore=[ForgeD5PathGuard]::ObservePath($target)
+                renameWin32=$null; heldAfter=$null; originalAfter=$null; destinationAfter=$null
+            }
+            $Result.originalRename.renameWin32 = [ForgeD5PathProbe]::Rename($target, $moved)
+            $Result.originalRename.heldAfter = $guard.ObserveChain()
+            $Result.originalRename.originalAfter = [ForgeD5PathGuard]::ObservePath($target)
+            $Result.originalRename.destinationAfter = [ForgeD5PathGuard]::ObservePath($moved)
+            Assert-NativeResult 'rename-directory' 'pinned' 32 $Result.originalRename.renameWin32
+            if (-not (Test-ObservedIdentity $Result.originalRename.heldBefore[-1] $Result.originalRename.originalBefore) -or
+                -not (Test-ObservedIdentity $Result.originalRename.heldAfter[-1] $Result.originalRename.originalAfter) -or
+                -not [ForgeD5PathGuard]::SameObject($Result.originalRename.heldBefore[-1], $Result.originalRename.heldAfter[-1])) {
+                throw 'The guarded directory identity could not be verified.'
+            }
             Assert-NativeResult 'remove-directory' 'pinned' 32 ([ForgeD5PathProbe]::RemoveDirectory($target))
             Assert-NativeResult 'rename-ancestor' 'pinned' 32 ([ForgeD5PathProbe]::Rename($parent, $movedParent))
 
@@ -145,6 +234,7 @@ try {
         Assert-NativeResult 'substitute-directory' 'released' 0 ([ForgeD5PathProbe]::Rename($candidate, $target))
         Assert-NativeResult 'remove-directory' 'released' 0 ([ForgeD5PathProbe]::RemoveDirectory($target))
         Assert-NativeResult 'rename-ancestor' 'released' 0 ([ForgeD5PathProbe]::Rename($parent, $movedParent))
+        if (-not $Result.matrixPassed) { throw 'Native sharing matrix did not meet the guard and positive-control criteria.' }
         $Result.nativePathGuardPassed = $true
         $Result.nativeStatus = 'passed'
     }

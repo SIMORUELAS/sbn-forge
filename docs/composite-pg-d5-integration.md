@@ -21,7 +21,7 @@ C5, C7, C8, C9, C10 y D4 contienen variantes históricas de reserva o consumo. D
 
 ## Actualizar y validar el worktree Windows
 
-El directorio oficial de desarrollo es `C:\PROYECTOS WEB 2026\SBN\sbn-forge-v0.1.0`. Valida este hotfix en el worktree existente `C:\PROYECTOS WEB 2026\SBN\sbn-forge-d5-pr2`, con Windows PowerShell 5.1 x64 sin elevación y .NET Framework 4.8. Mantén HEAD desacoplado. Copia el SHA completo del hotfix desde el PR #2.
+El directorio oficial de desarrollo es `C:\PROYECTOS WEB 2026\SBN\sbn-forge-v0.1.0`. Valida este hotfix en el worktree existente `C:\PROYECTOS WEB 2026\SBN\sbn-forge-d5-pr2`, con Windows PowerShell 5.1 x64 sin elevación y .NET Framework 4.8. Mantén HEAD desacoplado. Copia el SHA completo de D5.1.2 desde el PR #2. Ejecuta el validador en un proceso nuevo, para que los tipos C# de otras revisiones no puedan reutilizarse.
 
 ```powershell
 Set-Location -LiteralPath 'C:\PROYECTOS WEB 2026\SBN\sbn-forge-d5-pr2'
@@ -37,12 +37,14 @@ if ($ExpectedCommit -notmatch '^[a-fA-F0-9]{40}$' -or $remoteHead -ine $Expected
 }
 git switch --detach $ExpectedCommit
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo actualizar el worktree' }
-.\scripts\validate-forge-d5.ps1 -ExpectedCommit $ExpectedCommit -NativeGuardOnly
+powershell.exe -NoLogo -NoProfile -File .\scripts\validate-forge-d5.ps1 -ExpectedCommit $ExpectedCommit -NativeGuardOnly
+$exitCode = $LASTEXITCODE
+Write-Host "Código de salida de la validación: $exitCode"
 ```
 
-`-NativeGuardOnly` ejecuta los 11 casos ZIP y las pruebas Win32 en el mismo volumen fijo NTFS de la evidencia, sin npm ni Jest. Este hotfix mantiene los manifiestos intactos y el procedimiento no reinstala dependencias. Comprueba en `review.json` que `reviewedCommit` coincida, `result` sea `passed`, `archiveChecks.nativeStatus` sea `passed` y `guardedExtractionAndInventoryPassed` sea `true`. Conserva el SHA-256 que imprime el script. Si falla, conserva `review.json` con `result: not-approved`, etapa, mensaje y sondas Win32 ya ejecutadas. También se conserva `jest.json` si se generó en una ejecución completa. La persistencia del informe requiere que se haya podido crear y escribir el directorio de evidencia.
+`-NativeGuardOnly` ejecuta los 11 casos ZIP, ocho configuraciones de diagnóstico y la prueba original Win32 en el mismo volumen fijo NTFS de la evidencia, sin npm ni Jest. Este hotfix mantiene los manifiestos intactos y el procedimiento no reinstala dependencias. Comprueba en `review.json` que `reviewedCommit` coincida, `result` sea `passed`, `archiveChecks.nativeStatus` sea `passed` y `guardedExtractionAndInventoryPassed` sea `true`. Conserva el SHA-256 que imprime el script. Si falla, conserva `review.json` con `result: not-approved`, etapa, mensaje y sondas Win32 ya ejecutadas. También se conserva `jest.json` si se generó en una ejecución completa. La persistencia del informe requiere que se haya podido crear y escribir el directorio de evidencia.
 
-Para una revisión posterior del paquete, el mismo validador admite los parámetros de paquete detallados abajo, en lugar de `-NativeGuardOnly`. Ese modo exige que la prueba nativa pase antes de abrir el ZIP. El modo `-ObserveHost` se reserva para inventario de solo lectura en una sesión elevada separada.
+El modo paquete devuelve `not-approved` en `package-staging-blocked` antes de abrir el ZIP. Un resultado positivo de las sondas sintéticas no levanta ese bloqueo. El modo `-ObserveHost` se reserva para inventario de solo lectura en una sesión elevada separada.
 
 ### Obtención y verificación del ZIP
 
@@ -65,7 +67,7 @@ Para una revisión posterior del paquete, el mismo validador admite los parámet
    }
    ```
 
-   Desde ese mismo worktree y revisión, ejecuta `.\scripts\validate-forge-d5.ps1 -ExpectedCommit $ExpectedCommit @Package`. El script vuelve a comparar el hash sobre el mismo flujo que extrae.
+   Conserva estos datos para la revisión posterior. El modo paquete permanece bloqueado en D5.1.2. Los casos sintéticos siguen verificando el hash sobre el mismo flujo que extrae el módulo.
 
 El espejo oficial de Git confirmó el tag de código fuente `REL_15_20` (`6a84c5137e820f46f0123276f546eec5b9a56e70`). Eso no confirma que exista el ZIP 15.20 ni que sea el parche publicado más reciente. En Codex, las consultas de sólo lectura a PostgreSQL y a la [página de binarios de EDB](https://www.enterprisedb.com/download-postgresql-binaries) recibieron HTTP 403 del túnel CONNECT. No se obtuvo el checksum oficial ni se descargó un paquete.
 
@@ -122,3 +124,20 @@ El operador reportó que Windows PowerShell 5.1 x64 sin elevación ejecutó ESLi
 **Límites.** El guard protege los objetos abiertos y sus ancestros explícitos. No hace inmutables los hijos del staging ni controla la escritura de atributos, la seguridad del perfil o el espacio de nombres DOS. La creación de hijos sigue permitida y requiere staging privado con la ACL verificada. El hash y la extracción usan la misma secuencia abierta y el guard del ZIP permanece activo hasta cerrar esa secuencia. No hay garantía contra otro proceso de la misma identidad, un administrador, cambios fuera de los objetos retenidos o carreras después de liberar los handles. El paquete queda bloqueado si el guard o las pruebas nativas fallan. La admisión física, `initdb` y `pg_ctl` siguen bloqueados.
 
 **Evidencia del hotfix en Linux.** ESLint aprobado. PowerShell 7.7.1 analizó los tres archivos PowerShell, compiló las dos clases C# y pasó los 11 casos ZIP portables. SHA-256 de `sbn-forge-d5-hotfix-archive.json`: `697e8d05b528409cd9042a8f84f5fc234f8e20d93ba7550bea1883efc85a96bc`. Las sondas Win32 quedaron sin ejecutar. No se repitió Jest porque sus componentes permanecieron intactos.
+
+
+## D5.1.2 — Diagnóstico del segundo renombrado
+
+En Windows, el operador volvió a obtener `Pinned directory could be renamed. Win32 0, expected ERROR_SHARING_VIOLATION (32).` para el commit `602f62bac7a170d8deb2b91dcb9a01ac73e53775`. El informe se conservó en `C:\Users\JRUELAS\AppData\Local\Temp\forge-d5-e2c7c185b56e43e5a71e1a343398925c\review.json`. SHA-256 reportado: `1E954B16C2E80C88E36230C8F8C138176ED0C9F5665BB4AB83D370DEAC82432A`. No se inspeccionó independientemente el JSON original.
+
+La segunda ejecución refutó la suficiencia del cambio de derechos de D5.1. La causa específica del Win32 0 sigue sin confirmarse. La documentación de `CreateFileW` describe la compartición aplicable a nuevas aperturas y relaciona `DELETE` con borrado y renombrado. Eso no reemplaza comprobar el objeto, el handle vigente y el camino concreto que toma `MoveFileExW`. Además, el código anterior reutilizaba tipos cargados por nombre: una sesión que ya había ejecutado otra revisión podía conservar la implementación anterior. La nueva ejecución rechaza tipos precargados y registra los hashes de las dos fuentes compiladas. La reutilización es una posibilidad, no un diagnóstico confirmado del equipo del operador. [CreateFileW](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-createfilew) · [MoveFileExW](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefileexw)
+
+La matriz ejecuta cuatro aperturas para **cada** tipo de objeto, archivo y directorio: atributos con solo compartir lectura (`0x80/1`), el acceso del guard (`0x81/1`), `GENERIC_READ` con solo compartir lectura (`0x80000000/1`) y el control con lectura, escritura y borrado compartidos (`0x81/7`). Usa `BACKUP_SEMANTICS | OPEN_REPARSE_POINT` (`0x02200000`). Mientras el handle retenido sigue abierto, compara aperturas `DELETE` y escritura con `MoveFileExW`. Después suelta el handle y repite un renombrado como control. Las variantes de atributos y lectura genérica son observacionales. Solo el guard de producción que devuelve 32 y el control deliberadamente permisivo que demuestra un renombrado y una sustitución válidos pueden satisfacer sus respectivas comprobaciones. El control permisivo no aprueba la protección.
+
+Cada fila conserva los errores Win32 de apertura, atributos, identidad, ruta y operaciones. `GetFinalPathNameByHandleW` informa la ruta normalizada con GUID de volumen. `GetFileInformationByHandleEx` informa atributos, etiqueta de reanálisis, serie de volumen e ID de archivo de 128 bits. Se reabre el nombre original de forma independiente antes y después de la operación y se inspecciona el destino. Un ID retenido igual al del destino, con nombre original ausente o apuntando a otro ID, distingue un renombrado real de una sustitución. La ruta informada por un handle puede conservar el nombre abierto y los cambios pueden ocurrir entre observaciones, por lo que el ID es evidencia de detección en cada muestra. La prueba original, ejecutada después de la matriz, registra también la cadena de handles retenidos antes y después y sigue rechazando Win32 0. [Ruta por handle](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew) · [FILE_ID_INFO](https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_id_info)
+
+**Cómo interpretar un fallo.** Si el ID inicial no coincide, investiga la resolución de la ruta antes de interpretar el renombrado. Si `DELETE` devuelve 32 y el renombrado devuelve 0 sobre el mismo objeto, la compartición observada en la apertura directa no explica la operación de renombrado. Si ambos devuelven 0 con el acceso del guard, ese intento no impuso la exclusión esperada. Si cambian los códigos tras liberar el handle y los controles permisivos funcionan, la sonda distingue el efecto del handle de problemas de ACL o de un destino inválido. Usa los números observados, no el mensaje traducido de Windows.
+
+**Decisión de seguridad.** D5.1.2 deshabilita la revisión del ZIP real antes de leer el archivo. La ACL de staging actual autoriza a la misma identidad que valida y extrae, de modo que otro proceso de esa identidad también podría actuar sobre rutas y objetos. Un rediseño verificable usaría un almacén administrado por una identidad separada y un extractor con derechos mínimos, con `DELETE` en el objeto y `FILE_DELETE_CHILD` en el padre fuera de las facultades de la identidad de trabajo. Si se usan operaciones relativas a handles, hay que anclar cada apertura a un directorio retenido, rechazar reparse por componente y consumir los archivos por sus propios handles, sin volver a resolver nombres absolutos para escribir o inspeccionar. Esa técnica acota las carreras de resolución, pero no impone por sí sola inmutabilidad ni separa identidades. Hace falta verificar la frontera ACL y las carreras en NTFS antes de reactivar el modo paquete. [Permisos de MoveFileExW](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefileexw) · [NtCreateFile y RootDirectory](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile)
+
+**Evidencia disponible.** En Linux, ESLint aprobado, sintaxis PowerShell válida, compilación conjunta del C# aprobada y 11/11 casos ZIP portables. SHA-256 de `sbn-forge-d5-1-2-archive.json`: `697e8d05b528409cd9042a8f84f5fc234f8e20d93ba7550bea1883efc85a96bc`. Las sondas Win32 de D5.1.2 quedan pendientes. Jest no se repitió porque no cambiaron sus componentes.

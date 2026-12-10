@@ -71,6 +71,10 @@ try {
     $head = Invoke-Checked git @('rev-parse','HEAD')
     if ($head -ine $ExpectedCommit) { throw 'Unexpected Git commit.' }
     if (@(Invoke-Checked git @('status','--porcelain')).Count -ne 0) { throw 'Working tree must be clean.' }
+    if ($PSCmdlet.ParameterSetName -eq 'Package') {
+        $report.stage = 'package-staging-blocked'
+        throw 'Package staging is blocked pending native diagnosis and verification of the staging security boundary. Run NativeGuardOnly.'
+    }
     if (-not $ObserveHost -and -not $NativeGuardOnly) {
         $report.software = [ordered]@{ lintPassed=$false; testsPassed=$null }
         $report.stage = 'eslint'
@@ -88,67 +92,6 @@ try {
         $report.archiveChecks = [ordered]@{}
         $null = & (Join-Path $PSScriptRoot 'test-forge-d5-archive.ps1') -EvidenceDirectory $evidence -Result $report.archiveChecks
         if (-not $report.archiveChecks.nativePathGuardPassed) { throw 'Native path guard validation is required.' }
-    }
-    if ($PSCmdlet.ParameterSetName -eq 'Package') {
-        $report.stage = 'package'
-        Import-Module (Join-Path $PSScriptRoot 'forge-pg-d5-archive.psm1')
-        if (-not ('ForgeD5PathGuard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'forge-pg-d5-path-guard.cs') }
-        Assert-LocalPath $PackagePath
-        $localProfile = [Environment]::GetFolderPath('LocalApplicationData') + '\'
-        if (-not $temp.StartsWith($localProfile, [StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Package staging requires an operator-controlled LocalApplicationData temp directory.'
-        }
-        $evidenceGuard = [ForgeD5PathGuard]::new($evidence, $true)
-        try {
-            $observedAcl = Get-Acl -LiteralPath $evidence
-            $rules = @($observedAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
-            if (-not $observedAcl.AreAccessRulesProtected -or
-                $observedAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value -or
-                $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $identity.User.Value -or
-                $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl' -or
-                $rules[0].InheritanceFlags -ne ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit) -or
-                $rules[0].PropagationFlags -ne 'None' -or $rules[0].IsInherited) {
-                throw 'Unexpected staging ACL.'
-            }
-            $stage = Join-Path $evidence 'zip'
-            [void][IO.Directory]::CreateDirectory($stage)
-            $stageGuard = [ForgeD5PathGuard]::new($stage, $true)
-            try {
-                $sourceGuard = [ForgeD5PathGuard]::new($PackagePath, $false)
-                try {
-                    $hash = Expand-D5VerifiedZip $PackagePath $stage $ProviderSha256
-                } finally { $sourceGuard.Dispose() }
-                $bin = if ($PackageRoot) { Join-Path (Join-Path $stage $PackageRoot) 'bin' } else { Join-Path $stage 'bin' }
-                $binGuard = [ForgeD5PathGuard]::new($bin, $true)
-                try {
-                    $inventoryJson = & (Join-Path $PSScriptRoot 'forge-pg-d2-library-inventory.ps1') -BinDirectory $bin
-                    $inventory = $inventoryJson | ConvertFrom-Json
-                    $versions = @(foreach ($file in $inventory.files) {
-                        if ($file.name -notlike '*.exe') { continue }
-                        $version = (Get-Item -LiteralPath (Join-Path $bin $file.name)).VersionInfo
-                        # PostgreSQL 15 upstream stamps fixed versions as major,0,minor,0.
-                        $release = '{0}.{1}' -f $version.ProductMajorPart,$version.ProductBuildPart
-                        if ($version.ProductVersion -cne $ExpectedRelease -or $release -ne $ExpectedRelease -or
-                            $version.ProductMinorPart -ne 0 -or $version.ProductPrivatePart -ne 0) {
-                            throw "Embedded product version mismatch: $($file.name)."
-                        }
-                        [ordered]@{name=$file.name; release=$release; productVersion=$version.ProductVersion}
-                    })
-                    if ($versions.Count -ne 6) { throw 'Incomplete executable version inventory.' }
-                    $inventoryPath = Join-Path $evidence 'binary-inventory.json'
-                    [IO.File]::WriteAllText($inventoryPath, $inventoryJson)
-                    $dependencies = Invoke-Checked node @(
-                        (Join-Path $PSScriptRoot 'forge-pg-d5-imports.js'), $bin, $inventoryPath
-                    ) | ConvertFrom-Json
-                    $report.package = [ordered]@{
-                        sha256=$hash; matchedSuppliedChecksum=$true; executableVersions=$versions
-                        inventory=$inventory; dependencies=$dependencies
-                        independentProviderProvenanceVerified=$false; dependencyClosureVerified=$false
-                    }
-                } finally { $binGuard.Dispose() }
-            } finally { $stageGuard.Dispose() }
-            Remove-Item -LiteralPath $stage -Recurse -Force
-        } finally { $evidenceGuard.Dispose() }
     }
     if ($ObserveHost) {
         $report.stage = 'host-observation'
