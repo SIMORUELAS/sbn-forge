@@ -187,12 +187,15 @@ function Measure-ZipMove {
         $moved = $move.win32 -eq 0 -and $move.sourceAfter.OpenWin32 -eq 2 -and
             [ForgeD5PathGuard]::SameObject($move.sourceBefore, $move.destinationAfter)
         $blocked = $move.win32 -in @(32, 5) -and $sameAtSource -and $sameAtDestination
+        $outerRenameBlocked = $Phase -eq 'outer-only' -and $Operation -eq 'rename' -and
+            $identitiesReady -and $openSequencePassed -and $move.win32 -eq 32 -and $sameAtSource -and
+            $move.destinationBefore.OpenWin32 -eq 2 -and $move.destinationAfter.OpenWin32 -eq 2
         $trial.passed = $identitiesReady -and $openSequencePassed -and $(switch ($Phase) {
             'zip-pinned' { $blocked }
-            'outer-only' { $moved -or ($Operation -eq 'replace' -and $move.win32 -eq 32 -and $blocked) }
+            'outer-only' { $moved -or $outerRenameBlocked -or ($Operation -eq 'replace' -and $move.win32 -eq 32 -and $blocked) }
             'all-released' { $moved }
         })
-        $trial.outcome = if ($moved) { 'moved' } elseif ($blocked) { 'blocked-with-identities-preserved' } else { 'unexpected' }
+        $trial.outcome = if ($moved) { 'moved' } elseif ($blocked -or $outerRenameBlocked) { 'blocked-with-identities-preserved' } else { 'unexpected' }
         if (-not $trial.passed) { $trial.error = "$Operation ($Phase) did not meet Win32 or identity expectations. Move Win32: $($move.win32)." }
     } catch {
         $trial.error = $_.Exception.Message

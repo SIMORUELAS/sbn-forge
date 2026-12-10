@@ -19,32 +19,21 @@ Base revisada: `feature/studio-core-02`, commit `5ca83ff05e38500b6e3b79626b1cc2c
 
 C5, C7, C8, C9, C10 y D4 contienen variantes históricas de reserva o consumo. D5 reutiliza el espacio global de D4, `forge-cluster-55439.lock` y `authorization-UUID.json`, y rechaza archivos de formatos anteriores o desconocidos. No se migró ningún historial. Los colectores D5 reutilizan inventarios C4 y D2. Los contratos de inicialización y arranque siguen en C5 y la conciliación D5 vuelve a utilizar la comprobación criptográfica de D4 con los registros leídos del disco.
 
-## Actualizar y validar el worktree Windows
+## Validación Windows de D5.1.4
 
-El directorio oficial de desarrollo es `C:\PROYECTOS WEB 2026\SBN\sbn-forge-v0.1.0`. Valida este hotfix en el worktree existente `C:\PROYECTOS WEB 2026\SBN\sbn-forge-d5-pr2`, con Windows PowerShell 5.1 x64 sin elevación y .NET Framework 4.8. Mantén HEAD desacoplado. Copia el SHA completo de D5.1.3 desde el PR #2. Ejecuta el validador en un proceso nuevo, para que los tipos C# de otras revisiones no puedan reutilizarse.
+La certificación independiente del candidato se ejecuta en GitHub Actions al publicar un commit en `feature/d5-postgresql-lab`. El workflow usa Windows PowerShell 5.1 x64 y exige NTFS fijo y un proceso sin elevación conforme al validador. El artefacto `d5-native-<SHA>` conserva `review.json`, `review.sha256` y el log cuando el validador pudo iniciarse. Si el runner incumple algún requisito antes de generar el informe, conserva un informe del workflow marcado `not-approved` y el log del validador. Ese resultado no sustituye una ejecución nativa aprobada.
+
+Si se requiere una ejecución local adicional, usa únicamente `C:\PROYECTOS WEB 2026\SBN\sbn-forge-v0.1.0`. En PowerShell 5.1 x64 sin elevación, con una copia limpia ya posicionada en el SHA exacto del candidato, ejecuta:
 
 ```powershell
-Set-Location -LiteralPath 'C:\PROYECTOS WEB 2026\SBN\sbn-forge-d5-pr2'
-$status = @(git status --porcelain)
-if ($LASTEXITCODE -ne 0 -or $status.Count -ne 0) { throw 'Worktree no limpio' }
-git fetch origin feature/d5-postgresql-lab
-if ($LASTEXITCODE -ne 0) { throw 'Fetch falló' }
-$remoteHead = git rev-parse FETCH_HEAD
-if ($LASTEXITCODE -ne 0) { throw 'No se pudo leer el SHA remoto' }
-$ExpectedCommit = Read-Host 'SHA completo revisado del hotfix del PR #2'
-if ($ExpectedCommit -notmatch '^[a-fA-F0-9]{40}$' -or $remoteHead -ine $ExpectedCommit) {
-    throw 'La rama remota no coincide con la revisión aprobada'
-}
-git switch --detach $ExpectedCommit
-if ($LASTEXITCODE -ne 0) { throw 'No se pudo actualizar el worktree' }
-powershell.exe -NoLogo -NoProfile -File .\scripts\validate-forge-d5.ps1 -ExpectedCommit $ExpectedCommit -NativeGuardOnly
+Set-Location -LiteralPath 'C:\PROYECTOS WEB 2026\SBN\sbn-forge-v0.1.0'
+$ExpectedCommit = Read-Host 'SHA completo del candidato en el PR #2'
+powershell.exe -NoLogo -NoProfile -NonInteractive -File .\scripts\validate-forge-d5.ps1 -ExpectedCommit $ExpectedCommit -NativeGuardOnly
 $exitCode = $LASTEXITCODE
 Write-Host "Código de salida de la validación: $exitCode"
 ```
 
-`-NativeGuardOnly` ejecuta los 11 casos ZIP, ocho configuraciones de diagnóstico y las pruebas de renombrado y sustitución Win32 en el mismo volumen fijo NTFS de la evidencia, sin npm ni Jest. Este hotfix mantiene los manifiestos intactos y el procedimiento no reinstala dependencias. Comprueba en `review.json` que `reviewedCommit` coincida, `result` sea `passed`, `archiveChecks.nativeStatus` sea `passed` y `guardedExtractionAndInventoryPassed` sea `true`. En `archiveChecks.zipMoves` comprueba que haya seis filas y que las tres con fase `all-released` tengan `outcome: moved` y Win32 0. Conserva el SHA-256 que imprime el script. Si falla, conserva `review.json` con `result: not-approved`, etapa, mensaje y sondas Win32 ya ejecutadas. También se conserva `jest.json` si se generó en una ejecución completa. La persistencia del informe requiere que se haya podido crear y escribir el directorio de evidencia.
-
-El modo paquete devuelve `not-approved` en `package-staging-blocked` antes de abrir el ZIP. Un resultado positivo de las sondas sintéticas no levanta ese bloqueo. El modo `-ObserveHost` se reserva para inventario de solo lectura en una sesión elevada separada.
+Comprueba que el informe corresponda al SHA del candidato, `result` y `archiveChecks.nativeStatus` indiquen `passed`, y se hayan validado la matriz, la extracción protegida y las seis filas de `zipMoves`. Las tres filas `all-released` deben mostrar `outcome: moved` y Win32 0. Conserva el SHA-256 y el informe aunque la ejecución falle. Este modo omite npm y Jest. El modo paquete permanece bloqueado antes de acceder al ZIP real.
 
 ### Obtención y verificación del ZIP
 
@@ -156,3 +145,15 @@ D5.1.3 conserva `0x81/FILE_SHARE_READ` y deja ambos guards activos durante la ex
 Si únicamente falla el reemplazo con el guard exterior activo, las sondas delimitan el fallo a esa configuración y operación, sin identificar por sí solas el handle interno del sistema. Si falla tras liberar ambos guards con ZIP nuevos, hay que investigar los códigos e identidades de origen y destino y posibles interferencias externas. Si con ambos guards liberados solo falla el ZIP usado en la extracción, la diferencia queda localizada en ese archivo o en su uso previo. Hasta ejecutar este nuevo commit en Windows, ninguna de esas causas queda confirmada.
 
 En Linux pasaron ESLint, el análisis PowerShell, la compilación C# y los 11 ZIP portables. SHA-256 de `sbn-forge-d5-1-3-archive.json`: `697e8d05b528409cd9042a8f84f5fc234f8e20d93ba7550bea1883efc85a96bc`. Las sondas Win32 nuevas siguen pendientes. No se repitieron las 19 pruebas Jest. El ZIP real sigue bloqueado hasta verificar también la frontera administrativa de staging.
+
+## D5.1.4 — Renombrado con el guard exterior activo
+
+La evidencia Windows comunicada para D5.1.3 mostró aperturas DELETE y WRITE del origen con código 0, ambas aperturas en el destino con código 2 y renombrado con código 32. El origen retuvo su identidad y el destino permaneció ausente. La fila `rename / outer-only` acepta ese resultado únicamente con todos esos indicios. Sigue aceptando Win32 0 cuando la identidad se transfiere al destino. La observación de un bloqueo exterior no acredita la liberación: las tres filas `all-released` siguen exigiendo Win32 0. `ForgeD5PathGuard` y `0x81/FILE_SHARE_READ` se conservan.
+
+## Secuencia para completar D5
+
+1. **Procedencia y autenticidad.** Confirmar el binario PostgreSQL 15 AMD64 y su digest oficial por un canal independiente según el procedimiento anterior. Vincular ambos al expediente y reutilizar el inventario D2, la comprobación de versiones y el analizador PE. La descarga autenticada precede a cualquier revisión de un paquete real.
+2. **Frontera de staging.** Revisar la separación entre custodia administrativa y el extractor, las ACL sobre el objeto y su padre, y las aperturas relativas a handles. Reutilizar las sondas Win32 de D5 con identidades separadas en NTFS. El modo paquete sigue bloqueado hasta verificar esa frontera de forma independiente.
+3. **Almacén de autorizaciones.** Establecer la confianza inicial y el pin vigente fuera de la raíz del laboratorio. Reutilizar los contratos D4 y los consumos persistentes de D5. Verificar durabilidad, exclusión y rechazo de repetición o retroceso, además de registrar el resultado de la conciliación en el historial externo.
+4. **Preparación controlada.** Reutilizar los inventarios C4/D5 y el contrato de cuarentena C5. Someter el inventario reciente, el estado del puerto y la identidad del operador a una autorización expresa consumida en el almacén externo antes de cualquier cambio en el host.
+5. **Inicialización y arranque.** Reutilizar los contratos C5, C6 y D1 para autorizar por separado cada transición. Verificar en una ejecución futura autorizada la raíz, SCRAM, identidad de proceso, DLL cargadas, ausencia de servicio y listener exclusivo en loopback 55439. Este PR de validación no ejecuta PostgreSQL ni autoriza esas transiciones.
