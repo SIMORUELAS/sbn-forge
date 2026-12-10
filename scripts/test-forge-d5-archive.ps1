@@ -133,6 +133,72 @@ function Measure-NativeSharing {
     $Result.matrixPassed = @($Result.matrix | Where-Object { $_.checksPassed -eq $false }).Count -eq 0
 }
 
+function New-ZipMoveFixture {
+    param([string]$Name, [switch]$ExistingDestination)
+    $source = Join-Path $scratch "$Name-source.zip"
+    $destination = Join-Path $scratch "$Name-destination.zip"
+    $fixture = Join-Path $scratch 'valid.zip'
+    [IO.File]::Copy($fixture, $source)
+    if ($ExistingDestination) { [IO.File]::Copy($fixture, $destination) }
+    [ordered]@{ source=$source; destination=$destination }
+}
+
+function Measure-ZipMove {
+    param([string]$Phase, [string]$Operation, $Fixture)
+
+    $trial = [ordered]@{ phase=$Phase; operation=$Operation; fixture=$Fixture.source; steps=@(); outcome=$null; error=$null; passed=$false }
+    $Result.zipMoves += $trial
+    $source = $Fixture.source
+    $destination = $Fixture.destination
+    try {
+        foreach ($operationName in @('source-delete', 'source-write', 'destination-delete', 'destination-write', 'move')) {
+            $step = [ordered]@{
+                operation=$operationName; win32=$null
+                sourceBefore=[ForgeD5PathGuard]::ObservePath($source)
+                destinationBefore=[ForgeD5PathGuard]::ObservePath($destination)
+                sourceAfter=$null; destinationAfter=$null
+            }
+            $trial.steps += $step
+            $step.win32 = switch ($operationName) {
+                'source-delete' { [ForgeD5PathProbe]::OpenForDelete($source) }
+                'source-write' { [ForgeD5PathProbe]::OpenForWrite($source) }
+                'destination-delete' { [ForgeD5PathProbe]::OpenForDelete($destination) }
+                'destination-write' { [ForgeD5PathProbe]::OpenForWrite($destination) }
+                'move' {
+                    if ($Operation -eq 'replace') { [ForgeD5PathProbe]::ReplaceFile($source, $destination) }
+                    else { [ForgeD5PathProbe]::Rename($source, $destination) }
+                }
+            }
+            $step.sourceAfter = [ForgeD5PathGuard]::ObservePath($source)
+            $step.destinationAfter = [ForgeD5PathGuard]::ObservePath($destination)
+        }
+
+        $destinationOpenExpected = if ($Operation -eq 'rename') { 2 } elseif ($Phase -eq 'zip-pinned') { 32 } else { 0 }
+        $move = $trial.steps[-1]
+        $sameAtSource = Test-ObservedIdentity $move.sourceBefore $move.sourceAfter
+        $sameAtDestination = Test-ObservedIdentity $move.destinationBefore $move.destinationAfter
+        $destinationReady = if ($Operation -eq 'rename') { $move.destinationBefore.OpenWin32 -eq 2 } else {
+            (Test-ObservedIdentity $move.destinationBefore $move.destinationBefore) -and
+                -not [ForgeD5PathGuard]::SameObject($move.sourceBefore, $move.destinationBefore)
+        }
+        $identitiesReady = (Test-ObservedIdentity $move.sourceBefore $move.sourceBefore) -and $destinationReady
+        $openSequencePassed = $trial.steps[0].win32 -eq 0 -and $trial.steps[1].win32 -eq 0 -and
+            $trial.steps[2].win32 -eq $destinationOpenExpected -and $trial.steps[3].win32 -eq $destinationOpenExpected
+        $moved = $move.win32 -eq 0 -and $move.sourceAfter.OpenWin32 -eq 2 -and
+            [ForgeD5PathGuard]::SameObject($move.sourceBefore, $move.destinationAfter)
+        $blocked = $move.win32 -in @(32, 5) -and $sameAtSource -and $sameAtDestination
+        $trial.passed = $identitiesReady -and $openSequencePassed -and $(switch ($Phase) {
+            'zip-pinned' { $blocked }
+            'outer-only' { $moved -or ($Operation -eq 'replace' -and $move.win32 -eq 32 -and $blocked) }
+            'all-released' { $moved }
+        })
+        $trial.outcome = if ($moved) { 'moved' } elseif ($blocked) { 'blocked-with-identities-preserved' } else { 'unexpected' }
+        if (-not $trial.passed) { $trial.error = "$Operation ($Phase) did not meet Win32 or identity expectations. Move Win32: $($move.win32)." }
+    } catch {
+        $trial.error = $_.Exception.Message
+    }
+}
+
 $scratch = Join-Path $EvidenceDirectory ('archive-tests-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($scratch)
 try {
@@ -174,6 +240,7 @@ try {
         $candidate = Join-Path $parent 'guard-candidate'
         [void][IO.Directory]::CreateDirectory($target)
         [void][IO.Directory]::CreateDirectory($candidate)
+        $Result.zipMoves = @()
         $guard = [ForgeD5PathGuard]::new($target, $true)
         try {
             $Result.originalRename = [ordered]@{
@@ -199,16 +266,16 @@ try {
             $renamedZip = Join-Path $scratch 'renamed.zip'
             $replacementZip = Join-Path $scratch 'replacement.zip'
             [IO.File]::Copy($zip, $replacementZip)
+            $pinnedReplacement = New-ZipMoveFixture 'pinned-replacement' -ExistingDestination
+            $replacementGuard = [ForgeD5PathGuard]::new($pinnedReplacement.destination, $false)
+            try { Measure-ZipMove 'zip-pinned' 'replace' $pinnedReplacement }
+            finally { $replacementGuard.Dispose() }
             $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
             $zipGuard = [ForgeD5PathGuard]::new($zip, $false)
             try {
                 Assert-NativeResult 'rename-zip' 'pinned' 32 ([ForgeD5PathProbe]::Rename($zip, $renamedZip))
                 Assert-NativeResult 'delete-zip' 'pinned' 32 ([ForgeD5PathProbe]::DeleteFile($zip))
                 Assert-NativeResult 'open-zip-for-delete' 'pinned' 32 ([ForgeD5PathProbe]::OpenForDelete($zip))
-                # Replacement can report ACCESS_DENIED against an open destination. The separate
-                # DELETE-open probe must report a sharing violation, and the same replacement must
-                # succeed once the guard is released.
-                Assert-NativeResult 'replace-zip' 'pinned' @(32, 5) ([ForgeD5PathProbe]::ReplaceFile($replacementZip, $zip))
                 Assert-NativeResult 'open-zip-for-write' 'pinned' 32 ([ForgeD5PathProbe]::OpenForWrite($zip))
                 $actualHash = Expand-D5VerifiedZip $zip $target $hash
                 $extracted = Join-Path $target 'pgsql/bin/test.exe'
@@ -223,10 +290,17 @@ try {
             } finally { $zipGuard.Dispose() }
             Assert-NativeResult 'open-zip-for-write' 'released' 0 ([ForgeD5PathProbe]::OpenForWrite($zip))
             Assert-NativeResult 'open-zip-for-delete' 'released' 0 ([ForgeD5PathProbe]::OpenForDelete($zip))
-            Assert-NativeResult 'replace-zip' 'released' 0 ([ForgeD5PathProbe]::ReplaceFile($replacementZip, $zip))
-            Assert-NativeResult 'rename-zip' 'released' 0 ([ForgeD5PathProbe]::Rename($zip, $renamedZip))
-            Assert-NativeResult 'delete-zip' 'released' 0 ([ForgeD5PathProbe]::DeleteFile($renamedZip))
+            Measure-ZipMove 'outer-only' 'rename' (New-ZipMoveFixture 'outer-rename')
+            Measure-ZipMove 'outer-only' 'replace' (New-ZipMoveFixture 'outer-replace' -ExistingDestination)
         } finally { $guard.Dispose() }
+
+        # A separate fixture per operation. The extracted source is also checked after both
+        # guards and the archive streams have been disposed.
+        Measure-ZipMove 'all-released' 'rename' (New-ZipMoveFixture 'released-rename')
+        Measure-ZipMove 'all-released' 'replace' (New-ZipMoveFixture 'released-replace' -ExistingDestination)
+        Measure-ZipMove 'all-released' 'replace' ([ordered]@{source=$replacementZip; destination=$zip})
+        Assert-NativeResult 'rename-zip' 'released' 0 ([ForgeD5PathProbe]::Rename($zip, $renamedZip))
+        Assert-NativeResult 'delete-zip' 'released' 0 ([ForgeD5PathProbe]::DeleteFile($renamedZip))
 
         # Directory replacement is a rename away followed by a rename into the vacant name.
         # Win32 does not support MoveFileExW replacement of an existing directory.
@@ -234,6 +308,8 @@ try {
         Assert-NativeResult 'substitute-directory' 'released' 0 ([ForgeD5PathProbe]::Rename($candidate, $target))
         Assert-NativeResult 'remove-directory' 'released' 0 ([ForgeD5PathProbe]::RemoveDirectory($target))
         Assert-NativeResult 'rename-ancestor' 'released' 0 ([ForgeD5PathProbe]::Rename($parent, $movedParent))
+        $moveFailures = @($Result.zipMoves | Where-Object { -not $_.passed })
+        if ($moveFailures.Count) { throw ($moveFailures.error -join ' ') }
         if (-not $Result.matrixPassed) { throw 'Native sharing matrix did not meet the guard and positive-control criteria.' }
         $Result.nativePathGuardPassed = $true
         $Result.nativeStatus = 'passed'
