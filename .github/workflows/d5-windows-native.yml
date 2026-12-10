@@ -1,0 +1,102 @@
+name: D5 Windows native validation
+
+on:
+  push:
+    branches: [feature/d5-postgresql-lab]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run native guard validator and preserve evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:RUNNER_TEMP 'd5-evidence'
+          $scratch = Join-Path $env:RUNNER_TEMP 'd5-validator-temp'
+          New-Item -ItemType Directory -Path $output,$scratch | Out-Null
+          $env:TEMP = $scratch
+          $env:TMP = $scratch
+          $report = Join-Path $output 'review.json'
+          $log = Join-Path $output 'validator.log'
+          $exitCode = 1
+          $launchError = $null
+          $transcript = ''
+          try {
+              $desktop = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+              $psi = [Diagnostics.ProcessStartInfo]::new($desktop)
+              $psi.UseShellExecute = $false
+              $psi.RedirectStandardOutput = $true
+              $psi.RedirectStandardError = $true
+              foreach ($argument in @('-NoLogo','-NoProfile','-NonInteractive','-File',
+                  (Join-Path $PWD 'scripts/validate-forge-d5.ps1'),'-ExpectedCommit',$env:GITHUB_SHA,'-NativeGuardOnly')) {
+                  $psi.ArgumentList.Add($argument)
+              }
+              $child = [Diagnostics.Process]::Start($psi)
+              try {
+                  $stdout = $child.StandardOutput.ReadToEndAsync()
+                  $stderr = $child.StandardError.ReadToEndAsync()
+                  $child.WaitForExit()
+                  $exitCode = $child.ExitCode
+                  $transcript = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+                  Set-Content -LiteralPath $log -Value $transcript -Encoding utf8
+                  Write-Host $transcript
+              } finally { $child.Dispose() }
+          } catch {
+              $launchError = $_.Exception.Message
+              $exitCode = 1
+              Set-Content -LiteralPath $log -Value $launchError -Encoding utf8
+          } finally {
+              $reports = @(Get-ChildItem -LiteralPath $scratch -Directory -Filter 'forge-d5-*' |
+                  ForEach-Object { Get-Item -LiteralPath (Join-Path $_.FullName 'review.json') -ErrorAction SilentlyContinue })
+              if ($reports.Count -eq 1) {
+                  Copy-Item -LiteralPath $reports[0].FullName -Destination $report
+              } else {
+                  $exitCode = 1
+                  [ordered]@{
+                      reviewedCommit = $env:GITHUB_SHA
+                      result = 'not-approved'
+                      stage = 'runner-preflight-or-launch'
+                      evidenceOrigin = 'github-actions-wrapper'
+                      validatorReportCount = $reports.Count
+                      launchError = $launchError
+                      diagnosticLog = 'validator.log'
+                      physicalOperationAuthorized = $false
+                  } | ConvertTo-Json | Set-Content -LiteralPath $report -Encoding utf8
+              }
+              $sha = (Get-FileHash -LiteralPath $report -Algorithm SHA256).Hash
+              "$sha  review.json" | Set-Content -LiteralPath (Join-Path $output 'review.sha256') -Encoding ascii
+              Write-Host "::notice title=D5 review evidence::review.json SHA-256 $sha"
+          }
+          if ($exitCode -ne 0) {
+              $reason = switch -Regex ($transcript) {
+                  'require a non-elevated session' { 'The hosted runner token is elevated. D5 requires a non-elevated token.'; break }
+                  'Expected fixed NTFS storage' { 'The evidence volume does not meet the fixed NTFS requirement.'; break }
+                  'Windows PowerShell 5.1 x64 required' { 'The child process did not satisfy Windows PowerShell 5.1 x64.'; break }
+                  'running scripts is disabled' { 'Windows PowerShell execution policy blocked the validator.'; break }
+                  default { 'Native validation did not approve this run. See the preserved report and validator log.' }
+              }
+              Write-Host "::error title=D5 Windows validation::$reason"
+              exit $exitCode
+          }
+          $review = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          if ($review.reviewedCommit -ne $env:GITHUB_SHA -or $review.result -ne 'passed' -or
+              $review.archiveChecks.nativeStatus -ne 'passed' -or $review.archiveChecks.nativeEnvironment.fileSystem -ne 'NTFS' -or
+              -not $review.archiveChecks.nativeEnvironment.process64Bit) {
+              throw 'Validator evidence does not establish native Windows NTFS approval.'
+          }
+      - name: Upload native evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d5-native-${{ github.sha }}
+          path: ${{ runner.temp }}/d5-evidence/
+          if-no-files-found: error
