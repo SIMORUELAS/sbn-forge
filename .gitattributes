@@ -1,3 +1,4 @@
 scripts/certify-forge-remote.sh text eol=lf
 scripts/sql/forge-remote/*.sql text eol=lf
 docs/evidence/remote-c1/** text eol=lf
+docs/evidence/remote-c2/** text eol=lf

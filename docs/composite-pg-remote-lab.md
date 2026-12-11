@@ -60,46 +60,9 @@ El cliente pg real verificó TLS con la CA de la prueba y correlacionó el socke
 
 D9-R reutiliza el contrato de ensayo C10 mediante `createRemoteRehearsalContract`, que exige perfil exacto, esquema `product_hub`, datos sintéticos, transacción y rollback. En el contenedor se creó y pobló una tabla sintética después de una concesión temporal en la misma transacción. El rollback eliminó la tabla y la concesión. El ejecutor C10 local conserva su límite y la integración remota no ofrece una vía de ejecución.
 
-### Validación desde el directorio oficial, con restauración automática
+### Validación desde el directorio oficial
 
-PowerShell 5.1 x64, repositorio limpio y situado en `feature/studio-core-02`. Debe haber Node/npm y dependencias instaladas. Para repetir también la certificación real desde Windows, el mismo procedimiento usa WSL con Docker accesible y Node Linux disponible; el daemon debe poder montar la ruta oficial. No se crea un worktree.
-
-```powershell
-Set-Location -LiteralPath 'C:\PROYECTOS WEB 2026\SBN\sbn-forge-v0.1.0'
-$official = 'feature/studio-core-02'
-$status = @(git status --porcelain)
-if ($LASTEXITCODE -ne 0 -or $status.Count -ne 0) { throw 'Árbol no limpio' }
-$branch = git branch --show-current
-if ($LASTEXITCODE -ne 0 -or $branch -ne $official) { throw 'Empieza desde la rama oficial' }
-git fetch origin feature/remote-postgres-lab
-if ($LASTEXITCODE -ne 0) { throw 'Falló git fetch' }
-$head = git rev-parse FETCH_HEAD
-if ($LASTEXITCODE -ne 0) { throw 'Falló git rev-parse' }
-$expected = Read-Host 'SHA completo del PR remoto'
-if ($expected -notmatch '^[a-fA-F0-9]{40}$' -or $head -ine $expected) { throw 'SHA inesperado' }
-$report = Join-Path $env:TEMP ("forge-remote-c1-{0}.json" -f [Guid]::NewGuid())
-$oldWslEnv = $env:WSLENV
-try {
-    git switch --detach $expected
-    if ($LASTEXITCODE -ne 0) { throw 'Falló git switch' }
-    npm.cmd run lint
-    if ($LASTEXITCODE -ne 0) { throw 'Falló ESLint' }
-    npm.cmd test -- --runTestsByPath tests/studio-composite-pg-remote-lab.test.js --json "--outputFile=$report"
-    $testExit = $LASTEXITCODE
-    if (Test-Path -LiteralPath $report) { Get-FileHash -LiteralPath $report -Algorithm SHA256 }
-    if ($testExit -ne 0) { throw 'Fallaron pruebas' }
-    $env:FORGE_C1_OUTPUT = Join-Path $env:TEMP ("forge-remote-native-{0}" -f [Guid]::NewGuid())
-    $env:WSLENV = (@($oldWslEnv, 'FORGE_C1_OUTPUT/p') | Where-Object { $_ }) -join ':'
-    wsl.exe --exec bash scripts/certify-forge-remote.sh
-    if ($LASTEXITCODE -ne 0) { throw "Revisar evidencia en $env:FORGE_C1_OUTPUT" }
-    Get-Content -LiteralPath (Join-Path $env:FORGE_C1_OUTPUT 'SHA256SUMS')
-} finally {
-    $env:WSLENV = $oldWslEnv
-    Remove-Item Env:FORGE_C1_OUTPUT -ErrorAction SilentlyContinue
-    git switch $official
-    if ($LASTEXITCODE -ne 0) { throw 'No se pudo restaurar la rama oficial, revisa el árbol' }
-}
-```
+Consulta el [procedimiento único de C2](composite-pg-remote-operations.md#instalación-posterior-y-verificación-local-única). La reproducción de la certificación PG16 conserva su harness Linux por separado.
 
 ### Evidencias y condiciones de salida
 

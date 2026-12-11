@@ -144,8 +144,22 @@ async function reviewCompositeD5PersistedReconciliation(directory, historicalReq
   });
 }
 
+async function verifyCompositeD5Consumption(directory, authorizationId, recordHash) {
+  await checkDirectory(directory);
+  const name = typeof authorizationId === 'string' && consumptionName(authorizationId);
+  if (!name || !authorizationFile.test(name)) {
+    throw new Error('COMPOSITE_D5_INVALID_CONSUMPTION');
+  }
+  const record = await readConsumption(path.join(directory, name), name);
+  const lock = await readRegular(path.join(directory, lockName));
+  if (!record || digest(record) !== recordHash || digest(lock) !== recordHash) {
+    throw new Error('COMPOSITE_D5_INVALID_CONSUMPTION');
+  }
+  return true;
+}
+
 function reserveCompositeD5Physical() {
   throw new Error('COMPOSITE_D5_PHYSICAL_ADMISSION_DISABLED');
 }
 
-module.exports = { persistCompositeD5Reservation, reviewCompositeD5PersistedReconciliation, reserveCompositeD5Physical };
+module.exports = { persistCompositeD5Reservation, reviewCompositeD5PersistedReconciliation, verifyCompositeD5Consumption, reserveCompositeD5Physical };
