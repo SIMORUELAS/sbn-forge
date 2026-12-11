@@ -5,6 +5,9 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { rootCertificates } = require('node:tls');
+const { persistCompositeD5Reservation } = require('../studio/composite-pg-d5-persistence');
+const { createRemoteRehearsalContract } = require('../studio/composite-pg-remote-lab');
+const { createCompositeC10ConnectionContract } = require('../studio/composite-pg-c10-connection');
 const { createCompositeC8Contract } = require('../studio/composite-pg-c8-contract');
 const {
   createRemoteLabProfile, sessionSql, reviewRemoteSession, reviewAdministrativeEvidence,
@@ -54,13 +57,13 @@ test('requires a CA and rejects unauthorized, wrong-session and wrong-certificat
     systemIdentifier: input.systemIdentifier, serverVersion: input.serverVersion, address: input.address, port: input.port,
     observedAt: Date.now(), inRecovery: false, backendPid: row.backend_pid, backendStart: row.backend_start,
     database: input.database, sessionUser: input.user, tlsVersion: row.tls_version };
-  const admin = { trust, evidence, signature: sign(trust.privateKey, evidence) };
-  expect(reviewRemoteSession(profile, row, socket, admin)).toMatchObject({ backendPid: 31, physicalOperationAuthorized: false });
-  expect(() => reviewRemoteSession(profile, row, { ...socket, authorized: false }, admin)).toThrow('SESSION_MISMATCH');
-  expect(() => reviewRemoteSession(profile, { ...row, ssl: false }, socket, admin)).toThrow('SESSION_MISMATCH');
-  expect(() => reviewRemoteSession(profile, { ...row, database: 'sbn_portal_test' }, socket, admin)).toThrow('SESSION_MISMATCH');
-  expect(() => reviewRemoteSession(profile, { ...row, current_user: 'postgres' }, socket, admin)).toThrow('SESSION_MISMATCH');
-  expect(() => reviewRemoteSession(profile, { ...row, backend_start: '1.0' }, socket, admin)).toThrow('SESSION_MISMATCH');
+  const admin = { evidence, signature: sign(trust.privateKey, evidence) };
+  expect(reviewRemoteSession(profile, row, socket, admin, trust)).toMatchObject({ backendPid: 31, physicalOperationAuthorized: false });
+  expect(() => reviewRemoteSession(profile, row, { ...socket, authorized: false }, admin, trust)).toThrow('SESSION_MISMATCH');
+  expect(() => reviewRemoteSession(profile, { ...row, ssl: false }, socket, admin, trust)).toThrow('SESSION_MISMATCH');
+  expect(() => reviewRemoteSession(profile, { ...row, database: 'sbn_portal_test' }, socket, admin, trust)).toThrow('SESSION_MISMATCH');
+  expect(() => reviewRemoteSession(profile, { ...row, current_user: 'postgres' }, socket, admin, trust)).toThrow('SESSION_MISMATCH');
+  expect(() => reviewRemoteSession(profile, { ...row, backend_start: '1.0' }, socket, admin, trust)).toThrow('SESSION_MISMATCH');
   expect(sessionSql).not.toContain('pg_control_system');
 });
 
@@ -115,6 +118,20 @@ test('binds independent administrator evidence and admits one signed reservation
     const request = { evidence, evidenceSignature, policy, approval, signature: sign(reviewer.privateKey, approval) };
     await expect(reserveRemotePreparation({ ...config, approvedCidrs: ['192.0.2.12/32'] }, request))
       .rejects.toThrow('APPROVAL_INVALID');
+    const localDirectory = path.join(root, 'local');
+    await fs.mkdir(localDirectory);
+    const localState = createCompositeC10ConnectionContract().contractHash;
+    const localApproval = { ...approval, stateHash: localState, authorizationId: crypto.randomUUID() };
+    const localRequest = { ...request, approval: localApproval, signature: sign(reviewer.privateKey, localApproval) };
+    await expect(reserveRemotePreparation(config, localRequest)).rejects.toThrow('APPROVAL_INVALID');
+    await expect(persistCompositeD5Reservation(localDirectory, config.trustDirectory, config.policyHash, {
+      ...request, expectedOperation: 'prepare', expectedStateHash: localState
+    })).rejects.toThrow('APPROVAL_INVALID');
+    expect(await fs.readdir(localDirectory)).toEqual([]);
+    expect(await fs.readdir(config.ledgerDirectory)).toEqual([]);
+    await expect(persistCompositeD5Reservation(localDirectory, config.trustDirectory, config.policyHash, {
+      ...localRequest, expectedOperation: 'prepare', expectedStateHash: localState
+    })).resolves.toMatchObject({ consumptionRecorded: true, physicalOperationAuthorized: false });
     const results = await Promise.allSettled([reserveRemotePreparation(config, request), reserveRemotePreparation(config, request)]);
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
     expect(results.find(result => result.status === 'fulfilled').value)
@@ -123,4 +140,9 @@ test('binds independent administrator evidence and admits one signed reservation
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test('D9 contract inherits rollback without allowing the local executor to run remotely', () => {
+  expect(createRemoteRehearsalContract(profile)).toMatchObject({ database: input.database,
+    schema: 'product_hub', rollbackRequired: true, syntheticDataOnly: true, commitAllowed: false, executable: false });
 });

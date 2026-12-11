@@ -1,0 +1,55 @@
+BEGIN
+DO
+rolname|rolcanlogin|rolsuper|rolcreatedb|rolcreaterole|rolreplication|rolbypassrls|rolinherit|rolconnlimit|password_absent|has_membership
+sbn_forge_admin|f|f|f|f|f|f|f|2|t|f
+sbn_forge_composite_runner|f|f|f|f|f|f|f|3|t|f
+sbn_forge_owner|f|f|f|f|f|f|f|-1|t|f
+(3 rows)
+datname|sql_connect|sql_create|sql_temporary|grantable
+portal_fixture|t|f|t|f
+postgres|t|f|t|f
+sbn_forge_composite_test|t|f|f|f
+template0|t|f|f|f
+template1|t|f|f|f
+(5 rows)
+nspname|owner|runner_create|runner_grantable
+information_schema|postgres|f|f
+pg_catalog|postgres|f|f
+pg_toast|postgres|f|f
+product_hub|sbn_forge_owner|f|f
+public|pg_database_owner|f|f
+(5 rows)
+nspname|proname|runner_execute
+pg_catalog|pg_control_checkpoint|f
+pg_catalog|pg_control_init|f
+pg_catalog|pg_control_recovery|f
+pg_catalog|pg_control_system|f
+pg_catalog|pg_log_backend_memory_contexts|f
+pg_catalog|pg_ls_dir|f
+pg_catalog|pg_ls_dir|f
+pg_catalog|pg_promote|f
+pg_catalog|pg_read_binary_file|f
+pg_catalog|pg_read_binary_file|f
+pg_catalog|pg_read_binary_file|f
+pg_catalog|pg_read_binary_file|f
+pg_catalog|pg_read_file|f
+pg_catalog|pg_read_file|f
+pg_catalog|pg_read_file|f
+pg_catalog|pg_read_file|f
+pg_catalog|pg_reload_conf|f
+pg_catalog|pg_stat_file|f
+pg_catalog|pg_stat_file|f
+pg_catalog|pg_terminate_backend|f
+(20 rows)
+rule_number|file_name|line_number|type|database|user_name|address|netmask|auth_method|parse_error
+1|/var/lib/postgresql/data/forge.conf|1|hostssl|{sbn_forge_composite_test}|{sbn_forge_admin,sbn_forge_composite_runner}|127.0.0.1|255.255.255.255|scram-sha-256|f
+2|/var/lib/postgresql/data/forge.conf|2|host|{all}|{sbn_forge_owner,sbn_forge_admin,sbn_forge_composite_runner}|0.0.0.0|0.0.0.0|reject|f
+3|/var/lib/postgresql/data/forge.conf|3|host|{all}|{sbn_forge_owner,sbn_forge_admin,sbn_forge_composite_runner}|::|::|reject|f
+4|/var/lib/postgresql/data/forge.conf|4|local|{all}|{sbn_forge_owner,sbn_forge_admin,sbn_forge_composite_runner}|||reject|f
+5|/var/lib/postgresql/data/forge.conf|5|host|{replication}|{sbn_forge_owner,sbn_forge_admin,sbn_forge_composite_runner}|0.0.0.0|0.0.0.0|reject|f
+6|/var/lib/postgresql/data/forge.conf|6|host|{replication}|{sbn_forge_owner,sbn_forge_admin,sbn_forge_composite_runner}|::|::|reject|f
+7|/var/lib/postgresql/data/forge.conf|7|local|{replication}|{sbn_forge_owner,sbn_forge_admin,sbn_forge_composite_runner}|||reject|f
+8|/var/lib/postgresql/data/pg_hba.conf|2|local|{all}|{postgres}|||trust|f
+9|/var/lib/postgresql/data/pg_hba.conf|3|hostssl|{portal_fixture}|{portal_fixture_user}|127.0.0.1|255.255.255.255|scram-sha-256|f
+(9 rows)
+COMMIT

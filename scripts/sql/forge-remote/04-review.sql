@@ -1,5 +1,13 @@
 -- Read-only DBA evidence, on the laboratory only. Never export password verifiers.
 \set ON_ERROR_STOP on
+-- Required psql variable, supplied from the independently approved instance evidence.
+SELECT (SELECT system_identifier::text FROM pg_catalog.pg_control_system()) =
+  :'forge_system_identifier' AS forge_instance_matches \gset
+\if :forge_instance_matches
+\else
+\echo 'Forge instance identifier mismatch'
+SELECT 1 / 0;
+\endif
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
 DO $$
 BEGIN
@@ -45,6 +53,14 @@ WHERE r.rolname = 'sbn_forge_composite_runner'
 ORDER BY n.nspname, p.proname;
 
 -- Ordered parser evidence for PG15/16. Do not include options or full error messages.
-SELECT line_number, type, database, user_name, address, netmask, auth_method, error IS NOT NULL AS parse_error
-FROM pg_hba_file_rules ORDER BY line_number;
+SELECT current_setting('server_version_num')::integer >= 160000 AS forge_hba_has_includes \gset
+\if :forge_hba_has_includes
+SELECT rule_number, file_name, line_number, type, database, user_name, address, netmask, auth_method,
+  error IS NOT NULL AS parse_error
+FROM pg_catalog.pg_hba_file_rules ORDER BY rule_number NULLS LAST, file_name, line_number;
+\else
+SELECT line_number AS rule_number, current_setting('hba_file') AS file_name, line_number, type, database,
+  user_name, address, netmask, auth_method, error IS NOT NULL AS parse_error
+FROM pg_catalog.pg_hba_file_rules ORDER BY line_number;
+\endif
 COMMIT;

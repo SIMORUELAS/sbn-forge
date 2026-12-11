@@ -7,6 +7,7 @@ const { isIP } = require('node:net');
 const { checkServerIdentity } = require('node:tls');
 const { validateSystemIdentifier } = require('./composite-pg-instance-identity');
 const { createCompositeD1DatabaseContract } = require('./composite-pg-d1-database');
+const { createCompositeC10RehearsalContract } = require('./composite-pg-c10-rehearsal');
 const { createCompositeC9Contract } = require('./composite-pg-c9-contract');
 const { reviewCompositeC8Role } = require('./composite-pg-c8-contract');
 const { persistCompositeD5Reservation } = require('./composite-pg-d5-persistence');
@@ -51,8 +52,8 @@ const sessionSql = `SELECT current_database() AS database, session_user AS sessi
  s.ssl, s.version AS tls_version
  FROM pg_catalog.pg_stat_ssl s JOIN pg_catalog.pg_stat_activity a USING (pid) WHERE s.pid = pg_backend_pid()`;
 
-function reviewRemoteSession(profile, row, transport, administrative) {
-  const { evidence, signature, trust } = administrative;
+function reviewRemoteSession(profile, row, transport, administrative, trust) {
+  const { evidence, signature } = administrative;
   const evidenceHash = reviewAdministrativeEvidence(profile, evidence, signature, trust);
   const target = profile.target;
   if (row?.database !== target.database || row.session_user !== target.user || row.current_user !== target.user ||
@@ -69,6 +70,25 @@ function reviewRemoteSession(profile, row, transport, administrative) {
   // Caller must supply the TLS socket of the same connection used for sessionSql.
   return Object.freeze({ profileHash: profile.profileHash, backendPid: row.backend_pid, tlsVersion: row.tls_version, evidenceHash,
     physicalOperationAuthorized: false });
+}
+
+// Accept only an already connected pg client. This API does not connect or dispatch test SQL.
+async function inspectRemoteSession(configuration, client, administrative) {
+  const { profile, administrativeTrust } = configuration;
+  const options = client.connectionParameters;
+  const socket = client.connection.stream;
+  if (options?.host !== profile.target.host || options.port !== profile.target.port ||
+      options.database !== profile.target.database || options.user !== profile.target.user ||
+      options.ssl?.ca !== profile.connection.ssl.ca || options.ssl.rejectUnauthorized !== true ||
+      options.ssl.checkServerIdentity !== profile.connection.ssl.checkServerIdentity ||
+      socket?.authorized !== true || socket.encrypted !== true) {
+    throw new Error('COMPOSITE_REMOTE_CLIENT_MISMATCH');
+  }
+  const result = await client.query(sessionSql);
+  if (client.connection.stream !== socket || result.rows?.length !== 1) {
+    throw new Error('COMPOSITE_REMOTE_CLIENT_MISMATCH');
+  }
+  return reviewRemoteSession(profile, result.rows[0], socket, administrative, administrativeTrust);
 }
 
 function reviewAdministrativeEvidence(profile, evidence, signature, trust, now = Date.now()) {
@@ -136,6 +156,15 @@ function createRemoteProvisioningContract(approvedCidrs) {
   return Object.freeze({ ...contract, contractHash: digest(contract) });
 }
 
+function createRemoteRehearsalContract(profile) {
+  const rehearsal = createCompositeC10RehearsalContract();
+  return Object.freeze({ profileHash: profile.profileHash, priorContractHash: rehearsal.contractHash,
+    database: database, schema: 'product_hub', transaction: rehearsal.transaction,
+    rollbackRequired: rehearsal.rollbackRequired, emptySchemaVerificationRequired: rehearsal.emptySchemaVerificationRequired,
+    syntheticDataOnly: rehearsal.syntheticDataOnly, commitAllowed: rehearsal.commitAllowed, executable: false,
+    physicalOperationAuthorized: false });
+}
+
 async function reserveRemotePreparation(configuration, request) {
   const { profile, administrativeTrust, policyHash, ledgerDirectory, trustDirectory } = configuration;
   const evidenceHash = reviewAdministrativeEvidence(profile, request.evidence, request.evidenceSignature, administrativeTrust);
@@ -154,5 +183,5 @@ async function reserveRemotePreparation(configuration, request) {
   return Object.freeze({ reservation, profileHash: profile.profileHash, stateHash, physicalOperationAuthorized: false });
 }
 
-module.exports = { createRemoteLabProfile, sessionSql, reviewRemoteSession, reviewAdministrativeEvidence,
-  createRemoteHbaPlan, createRemoteProvisioningContract, reviewRemotePrivileges, reserveRemotePreparation };
+module.exports = { createRemoteLabProfile, sessionSql, reviewRemoteSession, inspectRemoteSession, reviewAdministrativeEvidence,
+  createRemoteHbaPlan, createRemoteProvisioningContract, createRemoteRehearsalContract, reviewRemotePrivileges, reserveRemotePreparation };

@@ -1,5 +1,13 @@
 -- Manual DBA review only. Begin on postgres after independent instance/admission checks.
 \set ON_ERROR_STOP on
+-- Required psql variable, supplied from the independently approved instance evidence.
+SELECT (SELECT system_identifier::text FROM pg_catalog.pg_control_system()) =
+  :'forge_system_identifier' AS forge_instance_matches \gset
+\if :forge_instance_matches
+\else
+\echo 'Forge instance identifier mismatch'
+SELECT 1 / 0;
+\endif
 BEGIN;
 DO $$
 BEGIN
