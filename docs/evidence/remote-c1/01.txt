@@ -1,0 +1,13 @@
+BEGIN
+DO
+CREATE ROLE
+CREATE ROLE
+CREATE ROLE
+COMMIT
+CREATE DATABASE
+BEGIN
+REVOKE
+COMMIT
+datname|datallowconn|owner|public_acl
+sbn_forge_composite_test|f|sbn_forge_owner|f
+(1 row)

@@ -1,0 +1,3 @@
+BEGIN
+psql:<stdin>:23: ERROR:  Unsafe preparation state
+CONTEXT:  PL/pgSQL function inline_code_block line 10 at RAISE

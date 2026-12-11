@@ -1,0 +1,10 @@
+{
+  "profileHash": "4dd404c0a7b237e88616701cda384e7f8c6a1c4a9c5bdea4eda4ffaf12ffd432",
+  "certificateSha256": "64bc749bcde8f7177fc3aa7d86abfa53be411e249b24faf2e755cc628bcc7ddb",
+  "certificateValidFrom": "2026-12-11T23:42:06.000Z",
+  "certificateValidTo": "2026-12-12T23:42:06.000Z",
+  "instanceMatched": true,
+  "serverVersion": 160016,
+  "tlsVersion": "TLSv1.3",
+  "physicalOperationAuthorized": false
+}

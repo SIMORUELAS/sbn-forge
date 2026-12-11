@@ -1,0 +1,245 @@
+{
+  "status": "passed",
+  "connections": [
+    {
+      "name": "TLS and SCRAM from approved IP",
+      "expected": "accepted",
+      "actual": "accepted",
+      "matched": true
+    },
+    {
+      "name": "wrong password",
+      "expected": "28P01",
+      "actual": "28P01",
+      "matched": true
+    },
+    {
+      "name": "without TLS",
+      "expected": "28000",
+      "actual": "28000",
+      "matched": true
+    },
+    {
+      "name": "outside approved CIDR",
+      "expected": "28000",
+      "actual": "28000",
+      "matched": true
+    },
+    {
+      "name": "FORGE to portal fixture",
+      "expected": "28000",
+      "actual": "28000",
+      "matched": true
+    },
+    {
+      "name": "FORGE to postgres",
+      "expected": "28000",
+      "actual": "28000",
+      "matched": true
+    },
+    {
+      "name": "FORGE physical replication",
+      "expected": "28000",
+      "actual": "28000",
+      "matched": true
+    },
+    {
+      "name": "FORGE database replication",
+      "expected": "42501",
+      "actual": "42501",
+      "matched": true
+    },
+    {
+      "name": "owner NOLOGIN",
+      "expected": "28000",
+      "actual": "28000",
+      "matched": true
+    },
+    {
+      "name": "legitimate portal fixture user",
+      "expected": "accepted",
+      "actual": "accepted",
+      "matched": true
+    },
+    {
+      "name": "matching DNS SAN",
+      "expected": "accepted",
+      "actual": "accepted",
+      "matched": true
+    },
+    {
+      "name": "wrong DNS SAN",
+      "expected": "ERR_TLS_CERT_ALTNAME_INVALID",
+      "actual": "ERR_TLS_CERT_ALTNAME_INVALID",
+      "matched": true
+    },
+    {
+      "name": "untrusted CA",
+      "expected": "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      "actual": "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      "matched": true
+    },
+    {
+      "name": "draft broad HBA is not active",
+      "expected": "28000",
+      "actual": "28000",
+      "matched": true
+    }
+  ],
+  "privileges": {
+    "beforeActivation": [
+      {
+        "rolname": "sbn_forge_admin",
+        "rolcanlogin": false,
+        "password_absent": true,
+        "rolinherit": false,
+        "rolsuper": false,
+        "rolcreaterole": false,
+        "rolcreatedb": false,
+        "rolreplication": false,
+        "rolbypassrls": false,
+        "member": false
+      },
+      {
+        "rolname": "sbn_forge_composite_runner",
+        "rolcanlogin": false,
+        "password_absent": true,
+        "rolinherit": false,
+        "rolsuper": false,
+        "rolcreaterole": false,
+        "rolcreatedb": false,
+        "rolreplication": false,
+        "rolbypassrls": false,
+        "member": false
+      },
+      {
+        "rolname": "sbn_forge_owner",
+        "rolcanlogin": false,
+        "password_absent": true,
+        "rolinherit": false,
+        "rolsuper": false,
+        "rolcreaterole": false,
+        "rolcreatedb": false,
+        "rolreplication": false,
+        "rolbypassrls": false,
+        "member": false
+      }
+    ],
+    "effective": {
+      "connect": true,
+      "db_write": false,
+      "db_grant": false,
+      "schema_usage": true,
+      "schema_write_or_grant": false,
+      "table_access": false,
+      "column_access": false,
+      "sequence_access": false,
+      "table_grant": false,
+      "column_grant": false,
+      "sequence_grant": false,
+      "fixture_function_execute": false,
+      "control_execute": false
+    },
+    "grantOptionControl": true
+  },
+  "hba": {
+    "parsedRules": [
+      {
+        "rule_number": 1,
+        "file_name": "/var/lib/postgresql/data/forge.conf",
+        "line_number": 1,
+        "type": "hostssl",
+        "auth_method": "scram-sha-256",
+        "parse_error": false
+      },
+      {
+        "rule_number": 2,
+        "file_name": "/var/lib/postgresql/data/forge.conf",
+        "line_number": 2,
+        "type": "host",
+        "auth_method": "reject",
+        "parse_error": false
+      },
+      {
+        "rule_number": 3,
+        "file_name": "/var/lib/postgresql/data/forge.conf",
+        "line_number": 3,
+        "type": "host",
+        "auth_method": "reject",
+        "parse_error": false
+      },
+      {
+        "rule_number": 4,
+        "file_name": "/var/lib/postgresql/data/forge.conf",
+        "line_number": 4,
+        "type": "local",
+        "auth_method": "reject",
+        "parse_error": false
+      },
+      {
+        "rule_number": 5,
+        "file_name": "/var/lib/postgresql/data/forge.conf",
+        "line_number": 5,
+        "type": "host",
+        "auth_method": "reject",
+        "parse_error": false
+      },
+      {
+        "rule_number": 6,
+        "file_name": "/var/lib/postgresql/data/forge.conf",
+        "line_number": 6,
+        "type": "host",
+        "auth_method": "reject",
+        "parse_error": false
+      },
+      {
+        "rule_number": 7,
+        "file_name": "/var/lib/postgresql/data/forge.conf",
+        "line_number": 7,
+        "type": "local",
+        "auth_method": "reject",
+        "parse_error": false
+      },
+      {
+        "rule_number": 8,
+        "file_name": "/var/lib/postgresql/data/pg_hba.conf",
+        "line_number": 2,
+        "type": "local",
+        "auth_method": "trust",
+        "parse_error": false
+      },
+      {
+        "rule_number": 9,
+        "file_name": "/var/lib/postgresql/data/pg_hba.conf",
+        "line_number": 3,
+        "type": "hostssl",
+        "auth_method": "scram-sha-256",
+        "parse_error": false
+      }
+    ],
+    "diskDiffersFromLoaded": true
+  },
+  "server": {
+    "system_identifier": "7718188080847122478",
+    "version": 160016
+  },
+  "rollback": {
+    "gone": true,
+    "create_revoked": true
+  },
+  "scramVerifierFormat": true,
+  "session": {
+    "profileHash": "67846668b5021c641d54009f691b70de2ad61184fd709747bd02222351326637",
+    "backendPid": 71,
+    "tlsVersion": "TLSv1.3",
+    "evidenceHash": "4418099764a094c98966debbd13d9b3f15c1ead70d62c9a1d74bfd2d33f136ed",
+    "physicalOperationAuthorized": false
+  },
+  "deniedOperations": [
+    "administrative-identity",
+    "schema-create",
+    "table-read",
+    "default-function-execute",
+    "sequence-use"
+  ]
+}

@@ -1,0 +1,3 @@
+BEGIN
+psql:<stdin>:22: ERROR:  Unexpected schema target
+CONTEXT:  PL/pgSQL function inline_code_block line 9 at RAISE
